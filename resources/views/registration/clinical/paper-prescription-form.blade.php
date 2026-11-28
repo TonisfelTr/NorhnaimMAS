@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Бланк 107-1/у — подготовка к подписанию</title>
+<style>
+@page{size:A4;margin:14mm}*{box-sizing:border-box}body{margin:0;background:#eef1f0;color:#171717;font:15px/1.4 Arial,sans-serif}.screen{max-width:820px;margin:16px auto;padding:16px;background:white;border:1px solid #bfcac7}.screen a{color:#24534a}.screen button{padding:10px 14px;background:#24534a;color:#fff;border:0;border-radius:5px;cursor:pointer}.page{max-width:182mm;margin:16px auto;padding:12mm;background:#fff;font:12pt/1.35 'Times New Roman',serif;overflow-wrap:anywhere}.head{display:grid;grid-template-columns:1fr 1fr;gap:8mm;font-size:10.5pt}.head p{margin:0 0 8px}.head .identity{white-space:pre-wrap}.center{text-align:center}.separator{border-top:1px dashed #222;margin:6mm 0}.rp{border-bottom:1px dashed #444;padding:3mm 0;min-height:17mm;white-space:pre-wrap;break-inside:avoid}.sign{margin:8mm 0;display:flex;justify-content:space-between;gap:8mm}.sign span{min-width:50mm;border-bottom:1px solid #333}.back-table{width:100%;border-collapse:collapse;text-align:center}.back-table td,.back-table th{border:1px solid #333;padding:4mm}.commission{border:1px solid #333;max-width:90mm;margin-left:auto;padding:4mm;min-height:25mm;text-align:center}.notice{font-weight:bold;color:#842222}.actions{display:flex;gap:12px;flex-wrap:wrap}.screen label{display:block;margin:8px 0}p{margin:3mm 0}@media print{body{background:white}.screen{display:none!important}.page{max-width:none;margin:0;padding:0;break-inside:auto}.front{break-after:page}.back{break-before:auto}.head{break-inside:avoid}.sign{break-inside:avoid}a{color:inherit}}@media(max-width:600px){.head{grid-template-columns:1fr;gap:3mm}.page{padding:5mm}.sign{flex-wrap:wrap}}
+</style></head><body>
+<section class="screen"><a href="{{ route('registration.clinical.prescription-drafts.index',array_diff_key($args,['assignment'=>true])) }}">← К черновикам</a>
+<h1>Подготовленный бланк 107-1/у</h1><p class="notice">До личной подписи и заверения печатью врача документ не является выданным рецептом.</p>
+<p>Обычный бумажный рецепт взрослому, один препарат, 60 дней. Сверьте реквизиты и лекарственную форму с официальными сведениями. Проверьте обе стороны в предпросмотре печати, не допускайте обрезки текста и не выдавайте неполный или исправленный бланк. Используйте утверждённый в вашей организации порядок оформления.</p>
+<p>Подтверждение № {{ $sheet['review_id'] }} · редакция {{ $sheet['revision'] }}. Источник, указанный врачом: {{ $paper['official_reference'] }}.</p><button type="button" onclick="window.print()">Печать бланка (лицо и оборот)</button></section>
+<main class="page front">
+<div class="head"><div><p>Министерство здравоохранения Российской Федерации</p><p>Наименование (штамп) медицинской организации / индивидуального предпринимателя</p>
+<div class="identity">{{ $sheet['identity']['organization_name'] }}<br>{{ $sheet['identity']['activity_address'] }}<br>{{ $sheet['identity']['contact_phone'] }}<br>{{ $paper['issued_on'] }}
+@if($sheet['identity']['organization_type']==='individual_entrepreneur')<br>Лицензия № {{ $sheet['identity']['license_number'] }} от {{ $sheet['identity']['issued_at'] }}<br>{{ $sheet['identity']['issuer'] }}@endif</div></div>
+<div><p>Код формы по ОКУД {{ $layout['okud'] ?? '________' }}<br>Код учреждения по ОКПО {{ $layout['okpo'] ?? '________' }}</p><p>Медицинская документация<br>Форма № 107-1/у<br>Утверждена приказом Минздрава России от 24 ноября 2021 г. № 1094н</p></div></div>
+<div class="separator"></div><div class="center"><strong>РЕЦЕПТ</strong><br><u>взрослый</u>, детский — нужное подчеркнуть<br>{{ \Illuminate\Support\Carbon::parse($paper['issued_on'])->format('d.m.Y') }}</div>
+<p>Фамилия, инициалы имени и отчества (последнее — при наличии) пациента: <strong>{{ $layout['patient_initials'] }}</strong></p>
+<p>Дата рождения: {{ $layout['birth_date'] }}</p>
+<p>Фамилия, инициалы имени и отчества лечащего врача (фельдшера, акушерки): <strong>{{ $layout['doctor_initials'] }}</strong></p>
+<div class="rp">руб. | коп. | Rp.<br>{{ $sheet['generic_name'] }}<br>{{ $sheet['drug_form'] }}, {{ $paper['dispensing_strength'] }}<br>Количество: {{ $sheet['quantity'] }} {{ $sheet['quantity_unit'] }}<br>Способ применения: {{ $paper['paper_use'] }}</div>
+<div class="rp">руб. | коп. | Rp.</div><div class="rp">руб. | коп. | Rp.</div>
+<div class="sign"><div>Подпись и печать лечащего врача<br>(подпись фельдшера, акушерки)<br>________________________</div><div>М.П.</div></div>
+<p class="center">Рецепт действителен в течение <u>60 дней</u>, до 1 года (__________)<br><small>(нужное подчеркнуть; указать количество дней)</small></p>
+</main><section class="page back"><p>Оборотная сторона</p><div class="commission">Отметка о назначении лекарственного препарата по решению врачебной комиссии</div><table class="back-table"><thead><tr><th>Приготовил</th><th>Проверил</th><th>Отпустил</th></tr></thead><tbody><tr><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr></tbody></table></section>
+<section class="screen"><h2>Учёт фактически выданного бланка</h2><p>Не отмечайте подтверждение до подписания, заверения печатью и передачи пациенту. Если содержимое отличается от этого бланка, вернитесь к черновикам и подготовьте актуальный вариант или учтите отдельно оформленный рецепт через ручной режим.</p>
+<form method="POST" action="{{ route('registration.clinical.prescription-drafts.paper-issue.prepared',$args) }}">@csrf
+<input type="hidden" name="snapshot_token" value="{{ $fingerprint }}"><input type="hidden" name="paper_token" value="{{ $token }}"><input type="hidden" name="preparation_token" value="{{ $preparationToken }}">
+@foreach(['form','issued_on','validity_days','dispensing_strength','official_reference'] as $key)<input type="hidden" name="{{ $key }}" value="{{ $paper[$key] }}">@endforeach
+<textarea hidden name="paper_use">{{ $paper['paper_use'] }}</textarea>
+@foreach(['okud','okpo'] as $key)<input type="hidden" name="{{ $key }}" value="{{ $layout[$key] }}">@endforeach
+<label><input type="checkbox" name="confirmed_ordinary_form" value="1" required> Повторно подтверждаю допустимость обычного бумажного рецепта 107-1/у для данного препарата и пациента.</label>
+<label><input type="checkbox" name="confirmed_identity_and_content" value="1" required> Сверил реквизиты и всё содержание выданного бланка с отображённым вариантом.</label>
+<label><input type="checkbox" name="confirmed_signed_and_handed_over" value="1" required> Лично подписал, заверил печатью и выдал этот рецепт пациенту сегодня.</label>
+<button type="submit">Учесть выданный рецепт</button></form></section></body></html>

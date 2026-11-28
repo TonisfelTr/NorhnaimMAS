@@ -14,6 +14,11 @@ abstract class InstrumentalResearchPatientRequest extends FormRequest
         $patient = $this->route('patient');
         $instrumentalResearch = $this->route('instrumentalResearch');
 
+        if ($patient === null && $this->routeIs('doctors.patients.instrumentals.update')
+            && $instrumentalResearch instanceof InstrumentalResearch) {
+            $patient = $instrumentalResearch->patient()->first();
+        }
+
         if (
             !$doctor
             || !$patient instanceof Patient

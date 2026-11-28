@@ -275,6 +275,13 @@ final class BenefitPrescriptionService
 
         try {
             $record = DB::transaction(function () use ($request, $patient, $doctor, $header, $issue, $fingerprint): BenefitPrescription {
+                $scope=LegacyClinicalAction::lock($request->user(),(int)$patient->id);
+                abort_unless((int)$scope['doctor']->id===(int)$doctor->id
+                    && (int)$scope['clinic']->id===(int)$doctor->clinic_id,403);
+                $doctor=$scope['doctor'];
+                $patient=$scope['patient'];
+                $request->user()->setRelation('doctor',$doctor);
+                $this->writer($request,$patient);
                 $record = null;
                 if (!empty($header['id'])) {
                     $record = $this->scoped($request, $patient)->whereKey($header['id'])->lockForUpdate()->firstOrFail();

@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 
 class DocumentController extends Controller
 {
-    public function upload(DocumentUploadRequest $request)
+    public function upload(DocumentUploadRequest $request, Patient $patient)
     {
         /** @var UploadedFile $file */
         $file = $request->file('document_upload');
@@ -25,23 +25,33 @@ class DocumentController extends Controller
                 ->withInput();
         }
 
+        $doctor = $request->user()->doctor()->firstOrFail();
         $extension = $file->getClientOriginalExtension();
 
-        $fileName = 'P' . $request->patient_id . '-' . now()->format('YmdHis') . '-' . Str::random(6) . '.' . $extension;
+        $fileName = 'P' . $patient->id . '-' . now()->format('YmdHis') . '-' . Str::random(6) . '.' . $extension;
 
         $relativePath = $file->storeAs(
-            'private/documents/' . $request->patient_id,
+            'private/documents/' . $patient->id,
             $fileName
         );
 
-        $document = new MedicineDocument();
-        $document->name = $request->name;
-        $document->patient_id = $request->patient_id;
-        $document->doctor_id = $request->doctor_id;
-        $document->storage_path = $relativePath;
-        $document->description = $request->description;
-        $document->medical_file = $request->boolean('medical_file');
-        $document->save();
+        abort_unless(is_string($relativePath) && $relativePath !== '', 500, 'Не удалось сохранить файл.');
+
+        try {
+            $document = new MedicineDocument();
+            $document->name = $request->name;
+            $document->patient_id = $patient->id;
+            $document->doctor_id = $doctor->id;
+            $document->uploaded_by_user_id = $request->user()->id;
+            $document->source = 'clinic';
+            $document->storage_path = $relativePath;
+            $document->description = $request->description;
+            $document->medical_file = $request->boolean('medical_file');
+            $document->save();
+        } catch (\Throwable $error) {
+            Storage::delete($relativePath);
+            throw $error;
+        }
 
         return redirect()
             ->back()

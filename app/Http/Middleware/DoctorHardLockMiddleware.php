@@ -22,6 +22,11 @@ class DoctorHardLockMiddleware
     ): Response {
         $user = $request->user();
 
+        // Platform administrators are not blocked by a doctor's active test session.
+        if ($user && $user->hasRole('admins')) {
+            return $next($request);
+        }
+
         /*
          * Middleware применяется только к врачу.
          */

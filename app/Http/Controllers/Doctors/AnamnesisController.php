@@ -47,9 +47,9 @@ class AnamnesisController extends Controller
 
         $setAsCurrent = $request->boolean('set_as_current')
             || $request->boolean('assign_current');
-        if ($setAsCurrent && !$diagnose) {
+        if (!$diagnose) {
             throw ValidationException::withMessages([
-                'diagnosis_code' => 'Для установки основного диагноза выберите действующий код МКБ-10.',
+                'diagnosis_code' => 'Для сохранения анамнеза выберите действующий код МКБ-10.',
             ])->errorBag('anamnesis');
         }
         if ($setAsCurrent && $diagnose
@@ -65,7 +65,17 @@ class AnamnesisController extends Controller
                 Anamnesis::query()
                     ->where('patient_id', (int) $patient->getKey())
                     ->where('is_current', true)
-                    ->whereHas('doctor', static fn ($query) => $query->where('clinic_id', $clinicId))
+                    ->whereExists(static function ($origin) use ($clinicId): void {
+                        $origin->selectRaw('1')->from('clinical_record_origins as origin')
+                            ->where('origin.record_type', Anamnesis::class)
+                            ->whereColumn('origin.record_id', 'anamneses.id')
+                            ->whereColumn('origin.patient_id', 'anamneses.patient_id')
+                            ->whereColumn('origin.doctor_id', 'anamneses.doctor_id')
+                            ->where('origin.clinic_id', $clinicId)
+                            ->where('origin.source', 'created')
+                            ->whereNotNull('origin.user_id')
+                            ->whereNotNull('origin.captured_at');
+                    })
                     ->update(['is_current' => false]);
             }
 
@@ -107,7 +117,8 @@ class AnamnesisController extends Controller
                     PatientSymptom::firstOrCreate([
                         'patient_id' => (int) $patient->getKey(),
                         'symptom_id' => (int) $id,
-                    ], ['anamnesis_id' => (int) $anamnesis->getKey()]);
+                        'anamnesis_id' => (int) $anamnesis->getKey(),
+                    ]);
                 }
             }
         }, 3);

@@ -4834,7 +4834,7 @@
                                                 Статус показания
                                             </div>
                                             <div class="presc-section-hint">
-                                                Выберите режим фильтрации списка препаратов
+                                                Справочный поиск по доступным данным текущей клиники. Клинический контекст неполон; отсутствие исключений не подтверждает безопасность препарата. При отсутствии подтверждённого диагноза выберите «Не указывать».
                                             </div>
                                         </div>
                                     </div>
@@ -8101,7 +8101,7 @@
                 );
             };
 
-        const fillResult = (fields) => {
+        const fillResult = (fields, referenceOnly = false) => {
             const keys = [
                 'doctor_instruction',
                 'indication',
@@ -8115,8 +8115,17 @@
             let written = 0;
             let cleared = 0;
 
-            // Clear all seven fields first so a blank response cannot leave
-            // stale text from a previous MedGemma run in the form.
+            // Reference-only drafts fill empty fields only. Preserve physician edits.
+            if (referenceOnly) {
+                for (const key of keys) {
+                    const field = findField(key);
+                    const value = fields?.[key];
+                    if (!field || String(field.value || '').trim() || typeof value !== 'string' || !value.trim()) continue;
+                    if (writeField(key, value)) written++;
+                }
+                return {written, total: keys.length, cleared};
+            }
+            // Clear all seven fields first for the former full-response mode.
             for (const key of keys) {
                 const field = findField(key);
                 if (!field) continue;
@@ -8187,11 +8196,12 @@
                         clearPolling();
                         stopSyntheticProgress();
 
+                        const referenceOnly = payload.result?.reference_only === true;
                         const result = fillResult(
-                            payload.result?.fields || {}
+                            payload.result?.fields || {}, referenceOnly
                         );
 
-                        if (result.written === 0) {
+                        if (result.written === 0 && !referenceOnly) {
                             finishProgress(false);
 
                             throw new Error(
@@ -8203,8 +8213,10 @@
                         finishProgress(true);
 
                         setStatus(
-                            'Инструкция сформирована. Проверьте заполненные поля перед сохранением.',
-                            'success'
+                            referenceOnly
+                                ? 'Справочный черновик: данные пациента не анализировались. Проверьте все поля; недостающие заполните вручную.'
+                                : 'Инструкция сформирована. Проверьте заполненные поля перед сохранением.',
+                            referenceOnly ? 'warning' : 'success'
                         );
 
                         button.disabled = false;
@@ -8337,10 +8349,6 @@
                                         snapshot.dosage,
                                     regimen:
                                         snapshot.regimen,
-                                    diagnosis_code:
-                                        snapshot.diagnosis_code,
-                                    birth_at:
-                                        snapshot.birth_at,
                                 }),
                             }
                         );

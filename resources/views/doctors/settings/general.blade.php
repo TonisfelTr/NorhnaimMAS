@@ -1344,7 +1344,7 @@
                         @endif
                     </p>
                 </div>
-                @if($doctor)
+                @if($clinic || $doctor)
                     <span class="settings-type-badge">
                         <i class="bi {{ $isPrivatePractice ? 'bi-person-badge' : ($clinicType === \App\Models\Clinic::TYPE_INPATIENT ? 'bi-building' : 'bi-hospital') }}"></i>
                         {{ $isPrivatePractice
@@ -1434,7 +1434,7 @@
                 </div>
             @endif
 
-            @if(!$doctor)
+            @if(!$clinic && !$doctor)
                 <section class="settings-panel">
                     <div class="settings-panel__body">
                         <div class="settings-empty">
@@ -1472,7 +1472,7 @@
             @else
                 <form id="clinicSettingsForm"
                       method="POST"
-                      action="{{ route('doctors.settings.index.update') }}">
+                      action="{{ route('doctors.settings.index.update', ['clinic_id' => $clinic->getKey()]) }}">
                     @csrf
 
                     <input type="hidden"
@@ -1622,12 +1622,14 @@
                                             </span>
                                         </div>
 
+                                        @if($canManageEmployees)
                                         <button type="button"
                                                 class="settings-button settings-button--primary"
                                                 id="addClinicEmployeeButton">
                                             <i class="bi bi-person-plus"></i>
                                             Добавить сотрудника
                                         </button>
+                                        @endif
                                     </div>
 
                                     <div class="clinic-staff-list" id="clinicStaffList">
@@ -1641,6 +1643,7 @@
                                                      data-phone="{{ $employee->phone ?: '' }}"
                                                      data-email="{{ $employee->email ?: '' }}"
                                                      data-is-headmaster="{{ $employee->id == $clinic->headmaster_id ? 1 : 0 }}">
+                                                @if($canManageEmployees)
                                                 <input type="hidden"
                                                        name="employees[{{ $loop->index }}][id]"
                                                        class="employee-id"
@@ -1690,6 +1693,7 @@
                                                        name="employees[{{ $loop->index }}][email]"
                                                        class="employee-email"
                                                        value="{{ $employee->email }}">
+                                                @endif
 
                                                 <div class="clinic-staff-avatar">
                                                     {{ ucfirst(mb_substr($employee->name, 0, 1)) . ucfirst(mb_substr($employee->surname, 0, 1)) }}
@@ -1741,6 +1745,7 @@
                                                     <div class="clinic-staff-contact">{{ $employee->email }}</div>
                                                 </div>
 
+                                                @if($canManageEmployees)
                                                 <div class="clinic-staff-actions">
                                                     <button type="button"
                                                             class="clinic-icon-button clinic-edit-employee"
@@ -1748,6 +1753,7 @@
                                                         <i class="bi bi-pencil"></i>
                                                     </button>
                                                 </div>
+                                                @endif
                                             </article>
                                         @endforeach
 
@@ -1761,6 +1767,7 @@
                                                      data-phone="{{ $registrar->phone ?: '' }}"
                                                      data-email="{{ $registrar->email ?: '' }}"
                                                      data-is-headmaster="0">
+                                                @if($canManageEmployees)
                                                 <input type="hidden"
                                                        name="employees[{{ $doctors->count() + $loop->index }}][id]"
                                                        class="employee-id"
@@ -1805,6 +1812,7 @@
                                                        name="employees[{{ $doctors->count() + $loop->index }}][email]"
                                                        class="employee-email"
                                                        value="{{ $registrar->email ?? '' }}">
+                                                @endif
 
                                                 <div class="clinic-staff-avatar">
                                                     {{ mb_strtoupper(
@@ -1840,6 +1848,7 @@
                                                     </div>
                                                 </div>
 
+                                                @if($canManageEmployees)
                                                 <div class="clinic-staff-actions">
                                                     <button type="button"
                                                             class="clinic-icon-button clinic-edit-employee"
@@ -1847,6 +1856,7 @@
                                                         <i class="bi bi-pencil"></i>
                                                     </button>
                                                 </div>
+                                                @endif
                                             </article>
                                         @endforeach
 
@@ -2312,6 +2322,7 @@
         </div>
     </main>
 
+    @if($canManageEmployees)
     <div class="modal fade clinic-staff-modal"
          id="clinicAddDoctorModal"
          tabindex="-1"
@@ -2438,7 +2449,7 @@
             <form id="clinicEmployeeForm"
                   class="modal-content clinic-employee-form"
                   method="POST"
-                  action="{{ route('doctors.settings.employees.update') }}">
+                  action="{{ route('doctors.settings.employees.update', ['clinic_id' => $clinic->getKey()]) }}">
                 @csrf
                 <div class="modal-header">
                     <div>
@@ -2722,6 +2733,7 @@
             </form>
         </div>
     </div>
+    @endif
 @endsection
 
 @push('scripts')
@@ -3951,6 +3963,7 @@
                 ]
             });
 
+            @if($canManageEmployees)
             const addDoctorModalElement = document.getElementById('clinicAddDoctorModal');
             const addDoctorModal = addDoctorModalElement
                 ? bootstrap.Modal.getOrCreateInstance(addDoctorModalElement)
@@ -4131,6 +4144,8 @@
             const dismissEmployeeButton = document.getElementById('dismissEmployeeButton');
             const headmasterTransferSection = document.getElementById('headmasterTransferSection');
             const newHeadmasterId = document.getElementById('newHeadmasterId');
+            @endif
+
             const staffList = document.getElementById('clinicStaffList');
             const staffPagination =
                 document.getElementById('clinicStaffPagination');
@@ -4260,6 +4275,7 @@
                     });
             }
 
+            @if($canManageEmployees)
             let editingHeadmaster = false;
 
             function employeeStatusText(status) {
@@ -4908,10 +4924,7 @@
             reindexEmployees();
             bindEmployeeEditButtons();
 
-            document.getElementById('clinicSettingsForm')?.addEventListener('submit', event => {
-                reindexPhones();
-                reindexEmployees();
-            });
+            document.getElementById('clinicSettingsForm')?.addEventListener('submit', reindexEmployees);
 
             @if($errors->employee->any())
                 employeeDoctorId.value = @json((string) old('doctor_id', ''));
@@ -4963,7 +4976,9 @@
             updateHeadmasterTransferVisibility();
             employeeModal?.show();
             @endif
+            @endif
 
+            document.getElementById('clinicSettingsForm')?.addEventListener('submit', reindexPhones);
             renderStaffPagination();
 
         })();

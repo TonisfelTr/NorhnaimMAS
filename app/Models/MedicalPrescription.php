@@ -13,10 +13,11 @@ class MedicalPrescription extends Model
 
     protected static function booted(): void
     {
-        static::saving(
+        // Capture the fallback clinic only at creation; historical NULL/0 is never rewritten on save.
+        static::creating(
             function (self $prescription): void {
                 if (
-                    (int) ($prescription->clinic_id ?? 0) > 0
+                    $prescription->clinic_id !== null
                     || (int) ($prescription->doctor_id ?? 0) <= 0
                 ) {
                     return;

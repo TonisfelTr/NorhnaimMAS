@@ -507,7 +507,8 @@
 @section('main')
     <nav class="settings-navbar navbar navbar-expand-xl">
         <div class="container-fluid settings-navbar__inner">
-            <a class="settings-navbar__brand" href="{{ url('/doctors/settings') }}">
+            <a class="settings-navbar__brand"
+               @if($generalSettingsClinicId = request()->attributes->get('clinic_settings_id') ?? app(\App\Services\ClinicSettingsEntry::class)->clinicId(auth()->user())) href="{{ route('doctors.settings.index', ['clinic_id' => $generalSettingsClinicId]) }}" @endif>
                 <span class="settings-navbar__brand-icon">
                     <i class="bi bi-gear"></i>
                 </span>
@@ -527,17 +528,20 @@
             <div class="collapse navbar-collapse" id="settingsNavbar">
                 <ul class="navbar-nav settings-navbar__menu">
                     {{-- clinic-telemedicine-timezones:settings-nav:v1:end --}}
-                    @if(auth()->user()?->doctor)
+                    @if($generalSettingsClinicId)
                     <li class="nav-item">
                         <a class="settings-navbar__link {{ is_route('doctors.settings.index') ? 'active' : '' }}"
-                           href="{{ route('doctors.settings.index') }}">
+                           href="{{ route('doctors.settings.index', ['clinic_id' => $generalSettingsClinicId]) }}">
                             <i class="bi bi-sliders"></i>
                             Общие
                         </a>
                     </li>
 
+                    @endif
+
                     @if(
-                        auth()->check()
+                        ($showDoctorWorkspaceLinks ?? true)
+                        && auth()->user()?->doctor
                         && \App\Http\Middleware\ClinicSettingsAccessMiddleware::isDebugTester(auth()->user())
                     )
                         <li class="nav-item">
@@ -549,13 +553,11 @@
                         </li>
                     @endif
 
-
-                    @endif
-
                     {{-- Принадлежность стационаров настраивается только из амбулатории.
                          Глобальные права страницы пока сохранены исключительно за debug-тестером. --}}
                     @if(
-                        \App\Http\Middleware\ClinicSettingsAccessMiddleware::allows(auth()->user())
+                        ($showDoctorWorkspaceLinks ?? true)
+                        && \App\Http\Middleware\ClinicSettingsAccessMiddleware::allows(auth()->user())
                         && auth()->user()?->doctor?->clinic?->clinic_type === \App\Models\Clinic::TYPE_OUTPATIENT
                     )
                         <li class="nav-item">
@@ -567,7 +569,7 @@
                         </li>
                     @endif
 
-                    @if(auth()->user()?->doctor)
+                    @if(($showDoctorWorkspaceLinks ?? true) && auth()->user()?->doctor)
                     {{-- Приоритет у модели $clinic, переданной контроллером текущей страницы. --}}
                     @if(($clinic ?? auth()->user()?->doctor?->clinic)?->clinic_type === \App\Models\Clinic::TYPE_INPATIENT)
                         <li class="nav-item">
@@ -675,12 +677,12 @@
                         <i class="bi bi-diagram-3"></i>
                         Структура учреждений
                     </div>
-                @elseif(auth()->user()?->doctor)
+                @elseif(isset($clinic) || auth()->user()?->doctor)
                     <div class="settings-navbar__context">
                         @if(($clinic ?? auth()->user()?->doctor?->clinic)?->clinic_type === \App\Models\Clinic::TYPE_INPATIENT)
                             <i class="bi bi-hospital"></i>
                             Стационар
-                        @elseif(auth()->user()->doctor->clinic_id)
+                        @elseif(isset($clinic) || auth()->user()?->doctor?->clinic_id)
                             <i class="bi bi-hospital"></i>
                             Клиника
                         @else

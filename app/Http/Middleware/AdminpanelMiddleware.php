@@ -2,9 +2,10 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\User;
 use Closure;
+use Filament\Facades\Filament;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
 class AdminpanelMiddleware
@@ -16,7 +17,10 @@ class AdminpanelMiddleware
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if (!Auth::check() || !auth()->user()->can('adminpanel_see')) {
+        $panel = Filament::getPanel('admin');
+        $user = $request->user($panel->getAuthGuard());
+
+        if (!$user instanceof User || !$user->canAccessPanel($panel)) {
             abort(403, 'У вас нет доступа в админ-панель.');
         }
 

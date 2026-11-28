@@ -3,17 +3,22 @@
 namespace App\Filament\Resources\NurseResource\Pages;
 
 use App\Filament\Resources\NurseResource;
-use Filament\Actions;
 use Filament\Resources\Pages\ListRecords;
 
 class ListNurses extends ListRecords
 {
     protected static string $resource = NurseResource::class;
 
-    protected function getHeaderActions(): array
+    public function mount(): void
     {
-        return [
-            Actions\CreateAction::make(),
-        ];
+        abort_unless(NurseResource::canViewAny(), 403);
+        parent::mount();
     }
+
+    public function hydrate(): void
+    {
+        abort_unless(NurseResource::canViewAny(), 403);
+    }
+
+    protected function getHeaderActions(): array { return []; }
 }

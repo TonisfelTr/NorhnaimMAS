@@ -53,6 +53,31 @@ class MedicationAssignmentMedGemmaService
         ],
     ];
 
+    /** Reference-only draft. All fields require physician review; no patient history or model calls. */
+    public function generateReferenceDraft(array $context, array $reference): array
+    {
+        $instruction = '';
+        if (trim((string) ($context['drug_name'] ?? '')) !== ''
+            && trim((string) ($context['dosage'] ?? '')) !== ''
+            && trim((string) ($context['dosage_unit'] ?? '')) !== ''
+            && trim((string) ($context['regimen'] ?? '')) !== '') {
+            $instruction = $this->buildDoctorInstructionFallbackV24($context);
+        }
+        $contra = $this->formatDrugReferenceItemsV29($reference['contraindications'] ?? [], 'Справочные противопоказания и ограничения');
+        $side = $this->formatDrugReferenceItemsV29($reference['adverse_reactions'] ?? [], 'Справочные нежелательные реакции');
+        return [
+            'doctor_instruction' => $instruction,
+            // Never substitute an arbitrary registered indication for a patient-specific rationale.
+            'indication' => '',
+            'contraindications' => $contra,
+            'adverse_reactions' => $side,
+            // No verified official leaflet source is connected for these fields.
+            'missed_dose' => '',
+            'overdose_actions' => '',
+            'urgent_symptoms' => '',
+        ];
+    }
+
     public function generate(
         array $context,
         ?callable $onFieldProgress = null

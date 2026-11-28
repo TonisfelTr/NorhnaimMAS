@@ -10,6 +10,17 @@ class ListBanneds extends ListRecords
 {
     protected static string $resource = BannedResource::class;
 
+    public function mount(): void
+    {
+        abort_unless(BannedResource::canViewAny(), 403);
+        parent::mount();
+    }
+
+    public function hydrate(): void
+    {
+        abort_unless(BannedResource::canViewAny(), 403);
+    }
+
     protected function getHeaderActions(): array
     {
         return [

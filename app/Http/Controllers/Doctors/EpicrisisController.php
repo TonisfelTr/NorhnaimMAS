@@ -36,6 +36,12 @@ class EpicrisisController extends Controller
         return view('doctors.reception.epicrises.edit', compact('patient', 'epicrisis'));
     }
 
+    public function delete(Patient $patient, Epicrisis $epicrisis)
+    {
+        // No audited deletion/archive workflow exists for the legacy epicrisis.
+        abort(405, 'Удаление эпикриза недоступно.');
+    }
+
     public function update(Request $request, Patient $patient, Epicrisis $epicrisis)
     {
         $epicrisis->text = $request->text;

@@ -2,9 +2,9 @@
 
 namespace App\Filament\Resources;
 
-use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
+use App\Filament\Support\PlatformReadOnlyResource;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Spatie\Permission\Models\Permission;
@@ -12,6 +12,9 @@ use App\Filament\Resources\PermissionResource\Pages;
 
 class PermissionResource extends Resource
 {
+    use PlatformReadOnlyResource;
+
+    protected static bool $isGloballySearchable = false;
     protected static ?string $model = Permission::class;
 
     protected static ?string $navigationIcon = 'heroicon-o-key';
@@ -22,14 +25,7 @@ class PermissionResource extends Resource
 
     public static function form(Form $form): Form
     {
-        return $form
-            ->schema([
-                Forms\Components\TextInput::make('name')
-                    ->label('Название права')
-                    ->required()
-                    ->unique(ignoreRecord: true)
-                    ->columnSpanFull(),
-            ]);
+        return $form->schema([]);
     }
 
     public static function table(Table $table): Table
@@ -50,15 +46,9 @@ class PermissionResource extends Resource
                     ->sortable(),
             ])
             ->filters([])
-            ->actions([
-                Tables\Actions\EditAction::make(),
-                Tables\Actions\DeleteAction::make(),
-            ])
-            ->bulkActions([
-                Tables\Actions\BulkActionGroup::make([
-                    Tables\Actions\DeleteBulkAction::make(),
-                ]),
-            ]);
+            ->actions([])
+            ->bulkActions([])
+            ->recordUrl(null);
     }
 
     public static function getPages(): array

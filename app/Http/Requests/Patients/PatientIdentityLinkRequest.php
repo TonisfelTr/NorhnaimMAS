@@ -12,7 +12,7 @@ class PatientIdentityLinkRequest extends FormRequest
         $user = $this->user();
 
         return $user !== null
-            && $user->hasRole('patients')
+            && \App\Services\PatientLinkingService::canUseIdentity($user)
             && ! $user->patient()->exists();
     }
 

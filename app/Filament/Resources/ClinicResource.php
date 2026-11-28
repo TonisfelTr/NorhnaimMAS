@@ -4,17 +4,12 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\ClinicResource\Pages;
 use App\Models\Clinic;
-use App\Models\Doctor;
-use Filament\Forms\Components\CheckboxList;
-use Filament\Forms\Components\Placeholder;
-use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Section;
-use Filament\Forms\Components\Select;
-use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Form;
-use Filament\Forms\Get;
+use App\Filament\Support\RegistrationDirectoryAccess;
+use Illuminate\Database\Eloquent\Model;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Columns\SpatieMediaLibraryImageColumn;
@@ -22,7 +17,6 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Schema;
 
 class ClinicResource extends Resource
 {
@@ -35,225 +29,79 @@ class ClinicResource extends Resource
     protected static ?string $modelLabel = 'Клиника';
     protected static ?string $recordTitleAttribute = 'name';
 
+    public static function canCreate(): bool
+    {
+        return false;
+    }
+
+    public static function canDelete(Model $record): bool
+    {
+        return false;
+    }
+
+    public static function canDeleteAny(): bool
+    {
+        return false;
+    }
+
+    public static function canForceDelete(Model $record): bool
+    {
+        return false;
+    }
+
+    public static function canForceDeleteAny(): bool
+    {
+        return false;
+    }
+
+    public static function canRestore(Model $record): bool
+    {
+        return false;
+    }
+
+    public static function canRestoreAny(): bool
+    {
+        return false;
+    }
+
+    public static function canReplicate(Model $record): bool
+    {
+        return false;
+    }
+
+    public static function canReorder(): bool
+    {
+        return false;
+    }
+
+    public static function canEdit(Model $record): bool
+    {
+        return RegistrationDirectoryAccess::isPlatformAdmin()
+            && parent::canEdit($record);
+    }
+
     public static function form(Form $form): Form
     {
-        $mainFields = [
-            TextInput::make('name')
-                ->label('Название')
-                ->required()
-                ->maxLength(255),
-
-            Select::make('clinic_type')
-                ->label('Тип клиники')
-                ->options([
-                    'outpatient' => 'Амбулатория',
-                    'inpatient' => 'Стационар',
-                ])
-                ->default('outpatient')
-                ->required()
-                ->live(),
-
-            TextInput::make('city')
-                ->label('Город')
-                ->maxLength(255),
-
-            TextInput::make('address')
-                ->label('Адрес')
-                ->required()
-                ->maxLength(2000),
-
-            Textarea::make('description')
-                ->label('Описание')
-                ->rows(4)
-                ->columnSpanFull(),
-        ];
-
-        if (Schema::hasColumn('clinics', 'status')) {
-            $mainFields[] = Select::make('status')
-                ->label('Статус')
-                ->options([
-                    'active' => 'Активна',
-                    'inactive' => 'Неактивна',
-                ])
-                ->nullable();
-        }
-
-        if (Schema::hasColumn('clinics', 'parent_clinic_id')) {
-            $mainFields[] = Select::make('parent_clinic_id')
-                ->label('Головная организация')
-                ->options(
-                    fn (): array => Clinic::query()
-                        ->where('clinic_type', 'outpatient')
-                        ->orderBy('name')
-                        ->pluck('name', 'id')
-                        ->all()
-                )
-                ->searchable()
-                ->preload()
-                ->nullable()
-                ->visible(
-                    fn (Get $get): bool =>
-                        $get('clinic_type') === 'inpatient'
-                )
-                ->helperText(
-                    'Для стационара можно указать головную амбулаторную организацию.'
-                );
-        }
-
-        if (Schema::hasColumn('clinics', 'headmaster_id')) {
-            $mainFields[] = Select::make('headmaster_id')
-                ->label('Главный врач')
-                ->options(
-                    fn (): array => Doctor::query()
-                        ->orderBy('surname')
-                        ->orderBy('name')
-                        ->get()
-                        ->mapWithKeys(
-                            static fn (Doctor $doctor): array => [
-                                $doctor->id => trim(
-                                    $doctor->surname . ' '
-                                    . $doctor->name . ' '
-                                    . ($doctor->patronym ?? '')
-                                ),
-                            ]
-                        )
-                        ->all()
-                )
-                ->searchable()
-                ->preload()
-                ->nullable();
-        }
-
-        if (Schema::hasColumn('clinics', 'okato')) {
-            $mainFields[] = TextInput::make('okato')
-                ->label('ОКАТО')
-                ->maxLength(32)
-                ->helperText('Официальный код медицинской организации.');
-        }
-
-        if (Schema::hasColumn('clinics', 'latitude')) {
-            $mainFields[] = TextInput::make('latitude')
-                ->label('Широта')
-                ->numeric()
-                ->disabled()
-                ->dehydrated(false);
-        }
-
-        if (Schema::hasColumn('clinics', 'longitude')) {
-            $mainFields[] = TextInput::make('longitude')
-                ->label('Долгота')
-                ->numeric()
-                ->disabled()
-                ->dehydrated(false);
-        }
-
-        $inpatientFields = [];
-
-        if (Schema::hasColumn('clinics', 'inpatient_mode')) {
-            $inpatientFields[] = Select::make('inpatient_mode')
-                ->label('Режим стационара')
-                ->options([
-                    'round_the_clock' => 'Круглосуточный',
-                    'day' => 'Дневной',
-                    'night' => 'Ночной',
-                ])
-                ->default('round_the_clock')
-                ->required(
-                    fn (Get $get): bool =>
-                        $get('clinic_type') === 'inpatient'
-                );
-        }
-
-        $inpatientFields[] = Placeholder::make('inpatient_schedule_notice')
-            ->label('Рабочее время и посещения')
-            ->content(
-                'Подробное расписание работы стационара и время посещения '
-                . 'родственниками настраиваются в разделе «Настройки клиники».'
-            );
-
-        return $form
-            ->schema([
-                Section::make('Основные данные')
-                    ->columns([
-                        'default' => 1,
-                        'md' => 2,
-                        'xl' => 3,
-                    ])
-                    ->schema($mainFields),
-
-                Section::make('Контакты')
-                    ->schema([
-                        Repeater::make('phones')
-                            ->label('Телефоны')
-                            ->schema([
-                                TextInput::make('label')
-                                    ->label('Подпись')
-                                    ->maxLength(255)
-                                    ->placeholder('Основная регистратура'),
-
-                                TextInput::make('phone')
-                                    ->label('Телефон')
-                                    ->tel()
-                                    ->required()
-                                    ->maxLength(255),
-                            ])
-                            ->columns(2)
-                            ->defaultItems(0)
-                            ->addActionLabel('Добавить телефон')
-                            ->reorderable(),
-                    ]),
-
-                Section::make('Форматы амбулаторного приёма')
-                    ->visible(
-                        fn (Get $get): bool =>
-                            $get('clinic_type') !== 'inpatient'
-                    )
-                    ->schema([
-                        CheckboxList::make('services')
-                            ->label('Разрешённые форматы')
-                            ->options([
-                                'in_person' => 'Очный приём',
-                                'telemedicine' => 'Телемедицина',
-                            ])
-                            ->columns(2)
-                            ->default([
-                                'in_person',
-                            ])
-                            ->helperText(
-                                'Готовность конкретного врача к телемедицине '
-                                . 'проверяется отдельно в профиле врача.'
-                            ),
-                    ]),
-
-                Section::make('Параметры стационара')
-                    ->visible(
-                        fn (Get $get): bool =>
-                            $get('clinic_type') === 'inpatient'
-                    )
-                    ->columns(2)
-                    ->schema($inpatientFields),
-
-                Section::make('Фотографии клиники')
-                    ->schema([
-                        SpatieMediaLibraryFileUpload::make('photos')
-                            ->label('Фотографии')
-                            ->collection('photos')
-                            ->multiple()
-                            ->image()
-                            ->imageEditor()
-                            ->reorderable()
-                            ->maxFiles(12)
-                            ->maxSize(10240)
-                            ->acceptedFileTypes([
-                                'image/jpeg',
-                                'image/png',
-                                'image/webp',
-                            ])
-                            ->helperText(
-                                'До 12 фотографий. JPG, PNG или WEBP, до 10 МБ каждая.'
-                            ),
-                    ]),
-            ]);
+        return $form->schema([
+            Section::make('Данные клиники — только просмотр')
+                ->description('Статус, адрес, структура и полномочия клиники изменяются через предусмотренные процессы регистрации и управления организацией.')
+                ->columns(3)
+                ->schema([
+                    TextInput::make('name')->label('Название')->disabled()->dehydrated(false),
+                    TextInput::make('clinic_type')->label('Тип клиники')->disabled()->dehydrated(false),
+                    TextInput::make('city')->label('Город')->disabled()->dehydrated(false),
+                    Textarea::make('address')->label('Адрес')->disabled()->dehydrated(false)->columnSpanFull(),
+                    TextInput::make('status')->label('Статус')->disabled()->dehydrated(false),
+                    TextInput::make('parent_clinic_id')->label('ID головной клиники')->disabled()->dehydrated(false),
+                    TextInput::make('headmaster_id')->label('ID главного врача')->disabled()->dehydrated(false),
+                    TextInput::make('okato')->label('ОКАТО')->disabled()->dehydrated(false),
+                    TextInput::make('inpatient_mode')->label('Режим стационара')->disabled()->dehydrated(false),
+                ]),
+            Section::make('Публичное описание')
+                ->schema([
+                    Textarea::make('description')->label('Описание')->rows(5)->maxLength(5000)->columnSpanFull(),
+                ]),
+        ]);
     }
 
     public static function table(Table $table): Table
@@ -393,20 +241,9 @@ class ClinicResource extends Resource
                     ),
             ])
             ->actions([
-                Tables\Actions\EditAction::make()
-                    ->label('Редактировать'),
-
-                Tables\Actions\DeleteAction::make()
-                    ->label('Удалить')
-                    ->requiresConfirmation(),
+                Tables\Actions\EditAction::make()->label('Изменить описание'),
             ])
-            ->bulkActions([
-                Tables\Actions\BulkActionGroup::make([
-                    Tables\Actions\DeleteBulkAction::make()
-                        ->label('Удалить выбранные')
-                        ->requiresConfirmation(),
-                ]),
-            ])
+            ->bulkActions([])
             ->defaultSort('name')
             ->striped()
             ->persistFiltersInSession()

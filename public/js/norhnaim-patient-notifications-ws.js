@@ -1,4 +1,3 @@
-
 (() => {
   'use strict';
 
@@ -6,48 +5,57 @@
   window.__norhnaimPatientNotificationsWsV1 = true;
 
   const configUrl = '/patient/notifications/realtime-config';
-  // Sidebar counts are GLOBAL. Tabs reflect the selected clinic.
+  const syncInterval = 30000;
+  const syncMinGap = 3000;
+  let config = null;
+  let socket = null;
+  let subscribed = false;
+  let accessRevoked = false;
+  let pageSuspended = false;
+  let retryDelay = 1000;
+  let reconnectTimer = null;
+  let handshakeTimer = null;
+  let syncTimer = null;
+  let pollTimer = null;
+  let syncInFlight = false;
+  let syncRequested = false;
+  let listRequested = false;
+  let lastSyncStart = -Infinity;
+  let wsEventRevision = 0;
+  let lastCounts = null;
+
+  function onNotificationsPage() {
+    return location.pathname.replace(/\/$/, '') === '/patient/notifications';
+  }
+
   function clinicConfigUrl() {
     const uri = new URL(configUrl, location.origin);
-    if (location.pathname.replace(/\/$/, '') === '/patient/notifications') {
+    if (onNotificationsPage()) {
       const id = new URL(location.href).searchParams.get('clinic_id');
       if (id && /^[1-9][0-9]*$/.test(id)) uri.searchParams.set('clinic_id', id);
     }
     return uri.toString();
   }
-  function visibleCounts(data, unread, read) {
-    const selection = data?.selectedCounts;
-    if (selection && Number.isSafeInteger(Number(selection.unread)) && Number.isSafeInteger(Number(selection.read))) {
-      return { unread: Number(selection.unread), read: Number(selection.read) };
-    }
-    // On WS messages only global counts arrive; keep currently rendered clinic tab values.
-    const id = new URL(location.href).searchParams.get('clinic_id');
-    if (id && /^[1-9][0-9]*$/.test(id) && location.pathname.replace(/\/$/, '') === '/patient/notifications') {
-      return null;
-    }
-    return { unread, read };
+
+  function validCounts(data) {
+    return Number.isSafeInteger(data?.unread) && data.unread >= 0
+      && Number.isSafeInteger(data?.read) && data.read >= 0;
   }
-  let config = null;
-  let socket = null;
-  let retryDelay = 1000;
-  let reconnectTimer = null;
-  let refreshInProgress = false;
-  let refreshAgain = false;
-  let subscribed = false;
-  let wsEventRevision = 0;
+
+  function notificationLinks() {
+    return Array.from(document.querySelectorAll('a.patient-sidebar__link')).filter((link) => {
+      try {
+        return new URL(link.getAttribute('href') || '', location.href).pathname.replace(/\/$/, '') === '/patient/notifications';
+      } catch (_) { return false; }
+    });
+  }
 
   function updateCounters(data) {
-    const unread = Number(data?.unread);
-    const read = Number(data?.read);
-    if (!Number.isSafeInteger(unread) || unread < 0 || !Number.isSafeInteger(read) || read < 0) return;
-
-    // Left sidebar menu badge: display only unread notifications.
-    document.querySelectorAll('a.patient-sidebar__link').forEach((link) => {
-      let url;
-      try { url = new URL(link.getAttribute('href') || '', location.href); }
-      catch (_) { return; }
-      if (url.pathname.replace(/\/$/, '') !== '/patient/notifications') return;
-
+    if (accessRevoked || !validCounts(data)) return;
+    const { unread } = data;
+    // Global counters belong to the sidebar only. The server decides clinic scope,
+    // even when no explicit clinic_id is present in the URL.
+    notificationLinks().forEach((link) => {
       let badge = link.querySelector('.patient-notification-count');
       if (!badge) {
         badge = document.createElement('span');
@@ -59,72 +67,100 @@
       badge.style.display = unread === 0 ? 'none' : '';
       link.setAttribute('aria-label', `Уведомления, непрочитанных: ${unread}`);
     });
-
-    const scoped = visibleCounts(data, unread, read);
-    if (!scoped) return;
-    const shownUnread = scoped.unread;
-    const shownRead = scoped.read;
-    // The "Все" tab in this project intentionally contains only READ items.
+    const scoped = data.selectedCounts;
+    if (!validCounts(scoped)) return;
     document.querySelectorAll('[data-notification-count="read"]').forEach((badge) => {
-      badge.textContent = String(shownRead);
+      badge.textContent = String(scoped.read);
     });
     document.querySelectorAll('[data-notification-count="unread"]').forEach((badge) => {
-      badge.textContent = String(shownUnread);
+      badge.textContent = String(scoped.unread);
     });
     document.querySelectorAll('.patient-notifications-tabs a').forEach((link) => {
-      const query = new URL(link.href, location.href).searchParams;
-      const isUnread = query.get('filter') === 'unread';
-      link.setAttribute('aria-label', `${isUnread ? 'Непрочитанные' : 'Прочитанные'} уведомления: ${isUnread ? shownUnread : shownRead}`);
+      const isUnread = new URL(link.href, location.href).searchParams.get('filter') === 'unread';
+      link.setAttribute('aria-label', `${isUnread ? 'Непрочитанные' : 'Прочитанные'} уведомления: ${isUnread ? scoped.unread : scoped.read}`);
     });
-
     const form = document.querySelector('[data-notification-read-all-form]');
     if (form) {
-      form.hidden = shownUnread === 0;
-      form.style.display = shownUnread === 0 ? 'none' : '';
+      form.hidden = scoped.unread === 0;
+      form.style.display = scoped.unread === 0 ? 'none' : '';
     }
   }
 
-  async function refreshVisibleNotifications() {
-    if (location.pathname.replace(/\/$/, '') !== '/patient/notifications') return;
-    if (refreshInProgress) {
-      refreshAgain = true;
-      return;
+  function closeSocket() {
+    clearTimeout(handshakeTimer);
+    handshakeTimer = null;
+    const ws = socket;
+    socket = null;
+    subscribed = false;
+    if (ws) {
+      try { ws.close(); } catch (_) { /* already closed */ }
     }
-    refreshInProgress = true;
+  }
+
+  function revokeAccess() {
+    if (accessRevoked) return;
+    accessRevoked = true;
+    config = null;
+    lastCounts = null;
+    syncRequested = false;
+    listRequested = false;
+    clearTimeout(reconnectTimer);
+    clearTimeout(syncTimer);
+    clearInterval(pollTimer);
+    reconnectTimer = syncTimer = pollTimer = null;
+    closeSocket();
+    notificationLinks().forEach((link) => {
+      link.querySelector('.patient-notification-count')?.remove();
+      link.setAttribute('aria-label', 'Уведомления');
+    });
+    if (onNotificationsPage()) {
+      document.querySelector('.patient-notifications-toolbar')?.remove();
+      document.querySelector('.patient-activity-pagination')?.remove();
+      const list = document.querySelector('.patient-notifications-list');
+      if (list) {
+        const notice = document.createElement('div');
+        notice.className = 'alert alert-warning';
+        notice.setAttribute('role', 'alert');
+        notice.textContent = 'Доступ к уведомлениям прекращён. Войдите повторно.';
+        list.replaceChildren(notice);
+      }
+    }
+  }
+
+  function denied(response) {
+    // Login and registration middleware can return redirects instead of JSON.
+    if (response.redirected || [401, 403, 419].includes(response.status)) {
+      revokeAccess();
+      return true;
+    }
+    return false;
+  }
+
+  async function refreshVisibleNotifications(revision) {
+    if (accessRevoked || pageSuspended || !onNotificationsPage() || document.hidden) return;
     try {
       const response = await fetch(location.href, {
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Accept': 'text/html', 'X-Requested-With': 'XMLHttpRequest' },
       });
-      if (!response.ok) return;
+      if (accessRevoked || pageSuspended || denied(response) || !response.ok) return;
       const html = await response.text();
+      if (accessRevoked || pageSuspended) return;
+      if (revision !== wsEventRevision) { queueSync(true); return; }
       const doc = new DOMParser().parseFromString(html, 'text/html');
-      for (const selector of [
-        '.patient-notifications-toolbar',
-        '.patient-notifications-list',
-        '.patient-activity-pagination',
-      ]) {
+      if (!doc.querySelector('.patient-notifications-list')) return;
+      for (const selector of ['.patient-notifications-toolbar', '.patient-notifications-list', '.patient-activity-pagination']) {
         const oldElement = document.querySelector(selector);
         const newElement = doc.querySelector(selector);
         if (oldElement && newElement) oldElement.replaceWith(document.importNode(newElement, true));
         else if (oldElement && !newElement && selector === '.patient-activity-pagination') oldElement.remove();
         else if (!oldElement && newElement && selector === '.patient-activity-pagination') {
-          const list = document.querySelector('.patient-notifications-list');
-          list?.insertAdjacentElement('afterend', document.importNode(newElement, true));
+          document.querySelector('.patient-notifications-list')?.insertAdjacentElement('afterend', document.importNode(newElement, true));
         }
       }
-      // Server-rendered counts may be slightly behind a subsequent WS event;
-      // use the latest delivered counters again if that happened.
-      if (config?.lastCounts) updateCounters(config.lastCounts);
+      // Do not overwrite server-rendered clinic counts with global WS counters.
     } catch (error) {
       console.debug('[NORHNAIM notifications] Refresh postponed:', error);
-    } finally {
-      refreshInProgress = false;
-      if (refreshAgain) {
-        refreshAgain = false;
-        void refreshVisibleNotifications();
-      }
     }
   }
 
@@ -135,134 +171,192 @@
     return data && typeof data === 'object' ? data : null;
   }
 
-  function authAndSubscribe(socketId, ws) {
-    const body = new URLSearchParams({ socket_id: socketId, channel_name: config.channel });
-    fetch(config.authUrl, {
-      method: 'POST',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-        'X-CSRF-TOKEN': config.csrf,
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      body,
-    }).then((response) => {
-      if (!response.ok) throw new Error(`Channel authorization failed: ${response.status}`);
-      return response.json();
-    }).then((data) => {
-      if (ws.readyState !== WebSocket.OPEN || !data.auth) return;
-      ws.send(JSON.stringify({ event: 'pusher:subscribe', data: { channel: config.channel, auth: data.auth } }));
-    }).catch((error) => {
-      console.warn('[NORHNAIM notifications]', error.message);
-      ws.close();
-    });
+  function validConfig(data) {
+    if (!data || !/^private-patient\.notifications\.[1-9][0-9]*$/.test(data.channel || '')
+        || data.event !== 'patient.notifications.counts.updated' || !validCounts(data.counts)
+        || typeof data.enabled !== 'boolean') return false;
+    if (!data.enabled) return true;
+    try {
+      const auth = new URL(data.authUrl, location.origin);
+      return auth.origin === location.origin && auth.pathname === '/patient/notifications/broadcasting/auth'
+        && typeof data.csrf === 'string' && data.csrf.length > 0
+        && typeof data.key === 'string' && data.key.length > 0
+        && typeof data.host === 'string' && data.host.length > 0
+        && Number.isInteger(data.port) && data.port > 0 && data.port <= 65535
+        && typeof data.secure === 'boolean';
+    } catch (_) { return false; }
   }
 
   function scheduleReconnect() {
-    if (reconnectTimer || !config) return;
+    if (accessRevoked || pageSuspended || document.hidden || reconnectTimer !== null) return;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      connect();
+      queueSync(true); // Refresh HTTP authorization/config before opening a new socket.
     }, retryDelay);
     retryDelay = Math.min(30000, Math.round(retryDelay * 1.8));
   }
 
-  function connect() {
-    if (!config || !config.enabled) return;
-    if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
-    const protocol = config.secure ? 'wss' : 'ws';
-    if (location.protocol === 'https:' && protocol === 'ws') {
-      console.warn('[NORHNAIM notifications] WSS proxy is required for HTTPS pages.');
-      return;
-    }
+  function failSocket(ws) {
+    if (socket !== ws || accessRevoked) return;
+    closeSocket();
+    scheduleReconnect();
+  }
 
-    const authority = config.host.includes(':') && !config.host.startsWith('[') ? `[${config.host}]` : config.host;
-    const url = `${protocol}://${authority}:${config.port}/app/${encodeURIComponent(config.key)}?protocol=7&client=js&version=8.4.0&flash=false`;
+  async function authAndSubscribe(socketId, ws, connectionConfig) {
+    try {
+      const response = await fetch(connectionConfig.authUrl, {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          'X-CSRF-TOKEN': connectionConfig.csrf,
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: new URLSearchParams({ socket_id: socketId, channel_name: connectionConfig.channel }),
+      });
+      if (accessRevoked || socket !== ws) return;
+      if (denied(response)) return;
+      if (!response.ok) throw new Error(`Channel authorization failed: ${response.status}`);
+      const data = await response.json();
+      if (accessRevoked || socket !== ws) return;
+      if (ws.readyState !== WebSocket.OPEN || typeof data.auth !== 'string' || !data.auth) throw new Error('Invalid subscription authorization');
+      ws.send(JSON.stringify({ event: 'pusher:subscribe', data: { channel: connectionConfig.channel, auth: data.auth } }));
+    } catch (error) {
+      console.debug('[NORHNAIM notifications]', error.message);
+      failSocket(ws);
+    }
+  }
+
+  function connect() {
+    if (accessRevoked || pageSuspended || document.hidden || !config?.enabled || socket || reconnectTimer !== null) return;
+    const connectionConfig = config;
+    const protocol = connectionConfig.secure ? 'wss' : 'ws';
+    if (location.protocol === 'https:' && protocol === 'ws') return;
+    const host = connectionConfig.host;
+    const authority = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+    const url = `${protocol}://${authority}:${connectionConfig.port}/app/${encodeURIComponent(connectionConfig.key)}?protocol=7&client=js&version=8.4.0&flash=false`;
     let ws;
     try { ws = new WebSocket(url); }
-    catch (error) { console.warn('[NORHNAIM notifications]', error); scheduleReconnect(); return; }
+    catch (_) { scheduleReconnect(); return; }
     socket = ws;
     subscribed = false;
-
-    ws.onopen = () => { retryDelay = 1000; };
+    let authStarted = false;
+    handshakeTimer = setTimeout(() => failSocket(ws), 15000);
     ws.onmessage = (message) => {
+      if (accessRevoked || socket !== ws) return;
       let frame;
       try { frame = JSON.parse(message.data); } catch (_) { return; }
-      if (frame.event === 'pusher:connection_established') {
+      if (frame.event === 'pusher:connection_established' && !authStarted) {
         const data = parseData(frame.data);
-        if (data?.socket_id) authAndSubscribe(data.socket_id, ws);
-      } else if (frame.event === 'pusher_internal:subscription_succeeded') {
+        if (typeof data?.socket_id === 'string' && data.socket_id) {
+          authStarted = true;
+          void authAndSubscribe(data.socket_id, ws, connectionConfig);
+        } else failSocket(ws);
+      } else if (frame.event === 'pusher_internal:subscription_succeeded' && authStarted && frame.channel === connectionConfig.channel) {
+        clearTimeout(handshakeTimer);
+        handshakeTimer = null;
         subscribed = true;
-        // A reconnect might have missed events; reconcile once via HTTP.
-        void fetchConfigCounts();
+        retryDelay = 1000; // A TCP/WebSocket open alone does not mean authorization succeeded.
+        queueSync(true);
       } else if (frame.event === 'pusher:ping') {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ event: 'pusher:pong', data: {} }));
-      } else if (frame.event === config.event && frame.channel === config.channel) {
+      } else if (frame.event === 'pusher:error' || frame.event === 'pusher:subscription_error' || frame.event === 'pusher_internal:subscription_error') {
+        failSocket(ws);
+      } else if (subscribed && frame.event === connectionConfig.event && frame.channel === connectionConfig.channel) {
         const data = parseData(frame.data);
-        if (!data) return;
+        if (!validCounts(data)) return;
         wsEventRevision += 1;
-        config.lastCounts = data;
-        updateCounters(data);
-        // Fetch clinic-specific counts after a global WS event.
-        void fetchConfigCounts();
-        void refreshVisibleNotifications();
+        // Only the global sidebar badge changes immediately; clinic counts come from HTTP.
+        lastCounts = { unread: data.unread, read: data.read };
+        updateCounters(lastCounts);
+        queueSync(true);
       }
     };
     ws.onclose = () => {
-      if (socket === ws) socket = null;
-      subscribed = false;
-      if (!document.hidden) scheduleReconnect();
+      if (socket !== ws) return;
+      closeSocket();
+      scheduleReconnect();
     };
-    ws.onerror = () => { /* onclose handles reconnection */ };
+    ws.onerror = () => failSocket(ws);
   }
 
-  async function fetchConfigCounts() {
-    const currentRevision = wsEventRevision;
+  function queueSync(refreshList = false) {
+    if (accessRevoked) return;
+    syncRequested = true;
+    listRequested ||= refreshList;
+    if (pageSuspended || document.hidden || syncInFlight || syncTimer !== null) return;
+    const delay = Math.max(0, lastSyncStart + syncMinGap - Date.now());
+    syncTimer = setTimeout(() => { syncTimer = null; void synchronize(); }, delay);
+  }
+
+  async function synchronize() {
+    if (accessRevoked || pageSuspended || document.hidden || syncInFlight || !syncRequested) return;
+    syncRequested = false;
+    const refreshList = listRequested;
+    listRequested = false;
+    syncInFlight = true;
+    lastSyncStart = Date.now();
+    const revision = wsEventRevision;
     try {
-      const response = await fetch(clinicConfigUrl(), { credentials: 'same-origin', cache: 'no-store' });
-      if (!response.ok) return;
+      const response = await fetch(clinicConfigUrl(), {
+        credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      });
+      if (accessRevoked || pageSuspended || denied(response)) return;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const payload = await response.json();
-      if (payload.counts && wsEventRevision === currentRevision) {
-        config.lastCounts = { ...payload.counts, selectedCounts: payload.selectedCounts };
-        updateCounters(config.lastCounts);
-      }
-    } catch (_) { /* temporarily offline */ }
+      if (accessRevoked || pageSuspended) return;
+      if (!validConfig(payload)) throw new Error('Invalid realtime configuration');
+      const pageUserId = document.body?.dataset.patientUserId;
+      if (pageUserId && payload.channel !== `private-patient.notifications.${pageUserId}`) { revokeAccess(); return; }
+      // If another login changed the account in this tab, never switch its old DOM
+      // to the new account's channel; require a fresh page.
+      if (config && config.channel !== payload.channel) { revokeAccess(); return; }
+      const changedConnection = config && ['enabled', 'key', 'host', 'port', 'secure', 'authUrl', 'csrf'].some((key) => config[key] !== payload[key]);
+      if (changedConnection) closeSocket();
+      config = payload;
+      if (!config.enabled) closeSocket();
+      if (revision === wsEventRevision) {
+        const counts = { ...payload.counts, selectedCounts: payload.selectedCounts };
+        const changed = !lastCounts || ['unread', 'read'].some((key) => lastCounts[key] !== counts[key]
+          || lastCounts.selectedCounts?.[key] !== counts.selectedCounts?.[key]);
+        lastCounts = counts;
+        updateCounters(counts);
+        if (refreshList || changed || !subscribed) await refreshVisibleNotifications(revision);
+      } else queueSync(true);
+      if (!accessRevoked) connect();
+    } catch (error) {
+      console.debug('[NORHNAIM notifications] Synchronization postponed:', error.message);
+      if (!socket && (!config || config.enabled)) scheduleReconnect();
+    } finally {
+      syncInFlight = false;
+      if (syncRequested) queueSync();
+    }
   }
 
-  async function start() {
-    try {
-      const response = await fetch(clinicConfigUrl(), { credentials: 'same-origin', cache: 'no-store' });
-      if (!response.ok) return;
-      config = await response.json();
-      if (config.counts) {
-        config.lastCounts = { ...config.counts, selectedCounts: config.selectedCounts };
-        updateCounters(config.lastCounts);
-      }
-      if (!config.enabled || !config.key) {
-        console.warn('[NORHNAIM notifications] Reverb is not configured. Check BROADCAST_CONNECTION and REVERB_APP_KEY.');
-        return;
-      }
-      connect();
-    } catch (error) {
-      console.debug('[NORHNAIM notifications] Could not initialize:', error);
-    }
+  function start() {
+    queueSync(true);
+    pollTimer = setInterval(() => {
+      if (!document.hidden) queueSync(!subscribed);
+    }, syncInterval);
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-      void fetchConfigCounts();
-      if (!socket || socket.readyState === WebSocket.CLOSED) {
-        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-        connect();
-      }
-    }
+    if (!document.hidden) queueSync(true);
   });
-  window.addEventListener('online', () => {
-    void fetchConfigCounts();
-    if (!socket || socket.readyState === WebSocket.CLOSED) connect();
+  window.addEventListener('online', () => queueSync(true));
+  window.addEventListener('pagehide', () => {
+    pageSuspended = true;
+    clearTimeout(syncTimer);
+    syncTimer = null;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    closeSocket();
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) { pageSuspended = false; queueSync(true); }
   });
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
-  else void start();
+  else start();
 })();

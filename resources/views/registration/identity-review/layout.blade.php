@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
+<title>@yield('title') — Норхнейм</title>
+<style>
+:root{color-scheme:light;--ink:#172a3d;--muted:#52677b;--line:#dce4ec;--blue:#245d8c;--bg:#f4f7fa;--red:#a62935}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}main{max-width:970px;margin:0 auto;padding:24px 18px 48px}.brand{font-size:11px;font-weight:700;letter-spacing:.13em;color:var(--muted);margin-bottom:20px}h1{font-size:clamp(24px,4vw,34px);line-height:1.15;margin:0 0 12px}h2{font-size:19px;margin:0 0 12px}p{margin:8px 0 14px}.muted{color:var(--muted);font-size:13px}.panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;margin-top:16px}.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.item{padding:14px 0;border-bottom:1px solid var(--line)}.item:last-child{border-bottom:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:9px 16px;border:1px solid var(--blue);border-radius:7px;background:var(--blue);color:#fff;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}.secondary{background:white;color:var(--blue);border-color:#a9bfd3}.danger{background:#fff;color:var(--red);border-color:#e4b7bc}a{color:var(--blue)}label{display:block;font-weight:600;margin:12px 0 5px}input:not([type=checkbox]),select,textarea{width:100%;border:1px solid #aebfce;border-radius:7px;padding:10px;font:inherit;background:#fff;color:var(--ink)}input[type=checkbox]{width:17px;height:17px;vertical-align:middle;margin-right:8px}input:focus,select:focus,textarea:focus,button:focus,a:focus{outline:2px solid #659dd0;outline-offset:3px}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.notice{padding:12px;background:#edf7ef;border:1px solid #c1e0c8;border-radius:8px}.alert{padding:12px;background:#fff8e9;border:1px solid #e8d5a5;border-radius:8px}.code{font:600 clamp(14px,3vw,23px)/1.6 ui-monospace,monospace;letter-spacing:.05em;padding:16px;border:1px solid var(--line);background:#f8fafc;border-radius:8px;user-select:all;word-break:break-all}.change{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}.change>div{border:1px solid var(--line);border-radius:7px;padding:10px}.scope{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.scope a{border:1px solid var(--line);border-radius:7px;padding:8px 12px;text-decoration:none;background:#fff}.scope a[aria-current=page]{border-color:var(--blue);font-weight:600}.status{font-size:13px;color:var(--muted)}footer{margin-top:24px}@media(max-width:520px){main{padding:18px 12px 32px}.panel{padding:15px}.change{grid-template-columns:1fr}.actions .btn,.actions button{flex:1}}
+</style>
+</head>
+<body><main>
+<div class="brand">НОРХНЕЙМ / ПРОВЕРКА ЛИЧНОСТИ</div>
+@if(session('success'))<p class="notice" role="status">{{ session('success') }}</p>@endif
+@yield('content')
+</main></body></html>

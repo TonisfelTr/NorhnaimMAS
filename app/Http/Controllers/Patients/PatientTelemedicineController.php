@@ -7,6 +7,7 @@ use App\Models\Clinic;
 use App\Models\Patient;
 use App\Models\RegistryRecord;
 use App\Services\ClinicTelemedicineSettings;
+use App\Services\LegacyTelemedicineClinicalAccess;
 use App\Services\TelemedicineProviderSessionService;
 use App\Support\ClinicAppointmentTime;
 use Illuminate\Http\RedirectResponse;
@@ -47,6 +48,7 @@ final class PatientTelemedicineController extends Controller
             ->where('patient_id', $patient->getKey())
             ->where('appointment_format', 'telemedicine');
 
+        \App\Services\PrivatePracticeBooking::excludePilotRecords($query);
         ClinicAppointmentTime::orderByStart($query, 'desc');
 
         $records = $query->orderByDesc('id')->get();
@@ -72,6 +74,7 @@ final class PatientTelemedicineController extends Controller
                     'provider',
                     'status',
                     'prepared_at',
+                    'clinical_hold_revision',
                 ])
                 ->keyBy('registry_record_id')
             : collect();
@@ -194,7 +197,10 @@ final class PatientTelemedicineController extends Controller
             $cancelled = $record->deleted_at !== null;
             $windowExpired = $closesAt !== null && $now >= ($closesAt - 60);
 
-            $canJoin = !$cancelled
+            $clinicalRestriction = !$cancelled && !$held && !$notHeld && !$windowExpired && $clinic && $doctorIsValid
+                ? LegacyTelemedicineClinicalAccess::restriction($record, $session) : null;
+
+            $canJoin = $clinicalRestriction === null && !$cancelled
                 && !$held
                 && !$notHeld
                 && $startEpoch !== null
@@ -245,6 +251,10 @@ final class PatientTelemedicineController extends Controller
                 $status = 'Назначенный врач недоступен';
                 $statusType = 'warning';
                 $statusHint = 'Свяжитесь с клиникой для уточнения записи.';
+            } elseif ($clinicalRestriction !== null) {
+                $status = 'Подключение недоступно';
+                $statusType = 'warning';
+                $statusHint = $clinicalRestriction;
             } elseif ($session?->status === 'preparing') {
                 $status = 'Подготавливается видеосвязь';
                 $statusType = 'warning';
@@ -304,7 +314,7 @@ final class PatientTelemedicineController extends Controller
             // clck.ru gets only a protected Norhnaim URL; no WebRTC bearer token.
             $shortJoinUrl = null;
             if ($session && $session->status === 'ready'
-                && $clinicTelemedicineEnabled && $doctorIsValid
+                && $clinicalRestriction === null && $clinicTelemedicineEnabled && $doctorIsValid
                 && !$cancelled && !$isHistory && $startEpoch !== null) {
                 $shortJoinUrl = app(\App\Services\TelemedicineShortLinkService::class)
                     ->url((string) $session->public_id, 'patient', (int) $startEpoch);
@@ -326,7 +336,7 @@ final class PatientTelemedicineController extends Controller
                 'status_hint' => $statusHint,
                 'can_join' => $canJoin,
                 'short_join_url' => $shortJoinUrl,
-                'join_opens_at' => $session?->status === 'ready'
+                'join_opens_at' => $clinicalRestriction === null && $session?->status === 'ready'
                     && $startEpoch !== null
                     && $opensAt !== null
                     && $now < $opensAt
@@ -425,7 +435,7 @@ final class PatientTelemedicineController extends Controller
 
         // Scope the appointment to the authenticated patient before using
         // the provider session's opaque public identifier.
-        $appointment = RegistryRecord::query()
+        $appointment = \App\Services\PrivatePracticeBooking::excludePilotRecords(RegistryRecord::query())
             ->where('patient_id', $patient->getKey())
             ->where('appointment_format', 'telemedicine')
             ->whereKey($record)

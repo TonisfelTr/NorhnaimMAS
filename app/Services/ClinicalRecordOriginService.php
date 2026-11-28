@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Http\Middleware\LegacyClinicalWriteBoundary;
 use App\Models\Anamnesis;
+use App\Models\Epicrisis;
+use App\Models\MedicineDocument;
+use App\Models\LabResearch;
+use App\Models\InstrumentalResearch;
 use App\Models\Clinic;
 use App\Models\ClinicalRecordOrigin;
 use App\Models\Doctor;
@@ -24,6 +29,49 @@ final class ClinicalRecordOriginService
             || !Schema::hasTable('clinical_record_origins')
             || !$record->getKey()
         ) {
+            return;
+        }
+
+        $context = app()->bound('request')
+            ? request()->attributes->get(LegacyClinicalWriteBoundary::CONTEXT)
+            : null;
+        if (is_array($context) && in_array(get_class($record), [
+            Anamnesis::class, Epicrisis::class, MedicineDocument::class,
+            LabResearch::class, InstrumentalResearch::class,
+            \App\Models\PatientMedicationAssignment::class,
+        ], true)) {
+            $doctor = $context['doctor'];
+            $clinic = $context['clinic'];
+            $userId = $context['user_id'];
+            $patientId = $this->positiveInt($record->getAttribute('patient_id'));
+            $nativeClinic = $record->getAttribute('clinic_id');
+            if (!$doctor instanceof Doctor || !$clinic instanceof Clinic
+                || $patientId !== $context['patient_id']
+                || (int) $record->getAttribute('doctor_id') !== (int) $doctor->id
+                || (int) $doctor->user_id !== $userId
+                || ($nativeClinic !== null && (int) $nativeClinic !== (int) $clinic->id)) {
+                throw new \LogicException('Clinical record does not match the authorized write context.');
+            }
+            $origin = ClinicalRecordOrigin::query()->firstOrCreate([
+                'record_type' => get_class($record),
+                'record_id' => (int) $record->getKey(),
+            ], [
+                'patient_id' => $patientId,
+                'doctor_id' => (int) $doctor->id,
+                'clinic_id' => (int) $clinic->id,
+                'user_id' => $userId,
+                'doctor_name_snapshot' => $this->doctorName($doctor),
+                'clinic_name_snapshot' => $clinic->name,
+                'source' => 'created',
+                'captured_at' => now(),
+            ]);
+            if ((int) $origin->patient_id !== $patientId
+                || (int) $origin->doctor_id !== (int) $doctor->id
+                || $origin->clinic_id === null || (int) $origin->clinic_id !== (int) $clinic->id
+                || (int) $origin->user_id !== $userId || $origin->source !== 'created'
+                || $origin->captured_at === null) {
+                throw new \LogicException('Conflicting clinical record origin.');
+            }
             return;
         }
 

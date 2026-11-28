@@ -17,6 +17,7 @@ class ReceptionArrivalController extends Controller
         abort_unless($user, 403);
 
         $record = RegistryRecord::query()->withTrashed()->findOrFail($registryRecord);
+        \App\Support\ReceptionRecordAccess::assertAllowed($user, $record);
 
         if ($record->deleted_at !== null) {
             throw ValidationException::withMessages([
@@ -29,8 +30,6 @@ class ReceptionArrivalController extends Controller
                 'appointment' => 'Для телемедицинской записи используется факт подключения, а не физическая явка.',
             ]);
         }
-
-        $this->assertSameClinic($request, $record);
 
         $rawDate = $record->getRawOriginal('for_datetime') ?: $record->for_datetime;
         if (!$rawDate) {
@@ -66,42 +65,6 @@ class ReceptionArrivalController extends Controller
         return back()->with(
             'success',
             'Пациент пришёл. Консультация отмечена как состоявшаяся.'
-        );
-    }
-
-    private function assertSameClinic(Request $request, RegistryRecord $record): void
-    {
-        $user = $request->user();
-        $doctor = $user && method_exists($user, 'doctor') ? $user->doctor()->first() : null;
-        $nurse = $user && method_exists($user, 'nurse') ? $user->nurse()->first() : null;
-        $recordClinicId = (int) ($record->clinic_id ?? 0);
-
-        if ($recordClinicId > 0) {
-            $currentClinicId = $doctor?->clinic_id
-                ? (int) $doctor->clinic_id
-                : ($nurse?->clinic_id ? (int) $nurse->clinic_id : null);
-
-            if (
-                $currentClinicId === null
-                && app()->hasDebugModeEnabled()
-                && method_exists($user, 'hasRole')
-                && $user->hasRole('admins')
-            ) {
-                $currentClinicId = $recordClinicId;
-            }
-
-            abort_unless(
-                $currentClinicId !== null && $currentClinicId === $recordClinicId,
-                403,
-                'Нельзя подтверждать явку по записи другой клиники.'
-            );
-            return;
-        }
-
-        abort_unless(
-            $doctor && (int) $doctor->getKey() === (int) $record->doctor_id,
-            403,
-            'Нет доступа к этой записи.'
         );
     }
 }

@@ -38,7 +38,7 @@
     
 </head>
 
-<body class="patient-panel-body">
+<body class="patient-panel-body" data-patient-user-id="{{ auth()->id() }}">
     <div
         id="patientSidebarBackdrop"
         class="patient-sidebar-backdrop"
@@ -146,6 +146,28 @@
                                 <span>Календарь</span>
                             </a>
                         </li>
+                        {{-- norhnaim:patient-identity-review-portal:v1 --}}
+                        @if(config('patient_identity_review.enabled') === true && \App\Services\PatientLinkingService::canUseIdentity(auth()->user()))
+                            <li>
+                                <a href="{{ route('patients.identity-review.index') }}"
+                                   @class(['patient-sidebar__link', 'is-active' => request()->routeIs('patients.identity-review.*')])
+                                   @if(request()->routeIs('patients.identity-review.*')) aria-current="page" @endif>
+                                    <span class="patient-sidebar__link-icon"><i class="bi bi-person-check" aria-hidden="true"></i></span>
+                                    <span>Мои заявки на идентификацию</span>
+                                </a>
+                            </li>
+                        @endif
+                        {{-- norhnaim:patient-attachment-portal:v1 --}}
+                        @if(config('patient_attachments.enabled') === true && \Illuminate\Support\Facades\Route::has('patients.attachments.index'))
+                            <li>
+                                <a href="{{ route('patients.attachments.index') }}"
+                                   @class(['patient-sidebar__link', 'is-active' => request()->routeIs('patients.attachments.*')])
+                                   @if(request()->routeIs('patients.attachments.*')) aria-current="page" @endif>
+                                    <span class="patient-sidebar__link-icon"><i class="bi bi-hospital" aria-hidden="true"></i></span>
+                                    <span>Мои клиники и врачи</span>
+                                </a>
+                            </li>
+                        @endif
                         <li>
                             <a href="{{ route('patients.history.index') }}"
                                @class(['patient-sidebar__link', 'is-active' => request()->routeIs('patients.history.*')])
@@ -326,6 +348,6 @@
 
     @yield('scripts')
     
-    <script src="{{ asset('js/norhnaim-patient-notifications-ws.js') }}?v=1" defer></script>
+    <script src="{{ asset('js/norhnaim-patient-notifications-ws.js') }}?v=2" defer></script>
 </body>
 </html>

@@ -42,7 +42,9 @@
 
 <div id="lab-realtime"
      data-clinic-id="{{ (int) auth()->user()->laboratory_clinic_id }}"
+     data-user-id="{{ (int) auth()->id() }}"
      data-csrf-token="{{ csrf_token() }}"
+     data-reverb-key="{{ config('broadcasting.connections.reverb.key') }}"
      data-fragment-url="{{ route('laboratory.researches.fragment') }}"
      data-channel-auth-url="{{ route('laboratory.broadcasting.auth') }}">
     <div id="lab-researches-list" aria-live="off">

@@ -228,17 +228,19 @@ class ClinicAffiliationController extends Controller
 
     private function authorizeManager(Request $request): void
     {
-        // Управление принадлежностью стационаров выполняется из амбулатории.
-        // Сравниваем режим клиники из профиля авторизованного пользователя,
-        // а НЕ из параметра запроса: стационар не может открыть страницу
-        // или сохранить изменение прямым GET/POST-запросом.
-        // clinic_admin видит только свою клинику и её стационары.
-        // Глобальный Filament-доступ не используется.
-        // adminpanel_see оставляем только для Filament.
+        // The legacy screen still uses the doctor's outpatient clinic as its context.
+        // Platform admins bypass membership checks, but this screen still needs
+        // a concrete outpatient context from the doctor's profile.
         $user = $request->user();
+        $clinicId = (int) ($user?->doctor?->clinic_id ?? 0);
         abort_unless(
-            \App\Http\Middleware\ClinicSettingsAccessMiddleware::allows($user)
-                && $user?->doctor?->clinic?->clinic_type === Clinic::TYPE_OUTPATIENT,
+            $user
+                && $clinicId > 0
+                && (
+                    $user->hasRole('admins')
+                    || app(\App\Services\ClinicAccessService::class)->canManageClinic($user, $clinicId)
+                )
+                && $user->doctor?->clinic?->clinic_type === Clinic::TYPE_OUTPATIENT,
             403
         );
     }

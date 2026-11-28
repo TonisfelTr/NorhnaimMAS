@@ -24,3 +24,8 @@ Artisan::command('patient:remind-appointments', function () {
 
 \Illuminate\Support\Facades\Schedule::command('telemedicine:remind')
     ->everyMinute()->withoutOverlapping(5);
+
+// Local registry monitoring; the command itself checks both switches.
+\Illuminate\Support\Facades\Schedule::command('registry:monitor --notify')
+    ->dailyAt('08:00')->withoutOverlapping(120)
+    ->when(fn () => config('registration_registry.enabled') && config('registration_registry.monitoring_enabled'));

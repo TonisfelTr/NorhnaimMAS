@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Events;
 
+use App\Models\User;
+use App\Support\RealtimeChannelAccess;
 use Illuminate\Broadcasting\InteractsWithBroadcasting;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
@@ -26,6 +28,14 @@ final class PatientNotificationCountsChanged implements ShouldBroadcastNow
 
     public function broadcastOn(): array
     {
+        // Re-check at actual broadcast time, including direct event dispatch.
+        // Returning no channels stops Laravel before it invokes the broadcaster.
+        $user = $this->userId > 0 ? User::query()->find($this->userId) : null;
+
+        if (!$user || !RealtimeChannelAccess::patient($user, $this->userId)) {
+            return [];
+        }
+
         return [new PrivateChannel('patient.notifications.' . $this->userId)];
     }
 

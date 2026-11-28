@@ -2,11 +2,12 @@
 
 namespace App\Http\Controllers\Doctors;
 
-use App\Http\Requests\ClinicSettingsUpdateRequest;
+use App\Http\Requests\ScopedClinicSettingsUpdateRequest;
 use App\Models\Clinic;
 use App\Models\ClinicWorkShedule;
 use App\Models\Doctor;
 use App\Models\Nurse;
+use App\Services\ClinicSettingsEntry;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -17,6 +18,9 @@ use Illuminate\Validation\Rule;
 
 class SettingsController extends SettingsBaseController
 {
+    private const OUTPATIENT_DEFAULT_START = '08:00';
+    private const OUTPATIENT_DEFAULT_END = '20:00';
+
     private const NURSE_POSITIONS = [
         'Старшая медицинская сестра',
         'Медицинская сестра',
@@ -32,45 +36,15 @@ class SettingsController extends SettingsBaseController
         'Сестринское дело' => 'Сестринское дело',
     ];
 
-    public function index()
+    public function index(Request $request)
     {
-        $doctor = auth()->user()->doctor;
-        $isPrivatePractice = !$doctor?->clinic_id;
+        $clinic = ClinicSettingsEntry::forRequest($request);
+        $doctor = $request->user()->doctor;
+        $canManageEmployees = ClinicSettingsEntry::canManageEmployees($doctor, $clinic);
+        $showDoctorWorkspaceLinks = !$request->attributes->get('registration_settings_only', false)
+            && $request->user()->hasAnyRole(['doctors', 'admins']);
+        $isPrivatePractice = false;
 
-        if ($isPrivatePractice) {
-            return $this->settingsView(
-                'doctors.settings.general',
-                [
-                    'doctor' => $doctor,
-                    'clinic' => null,
-                    'isPrivatePractice' => true,
-                    'doctors' => collect(),
-                    'clinicDoctors' => collect(),
-                    'clinicNurses' => collect(),
-                    'clinicRegistrars' => collect(),
-                    'availableDoctors' => collect(),
-                    'availableNurses' => collect(),
-                    'staffSummary' => [
-                        'doctors' => 0,
-                        'nurses' => 0,
-                        'registrars' => 0,
-                    ],
-                    'clinicPhones' => [],
-                    'clinicServices' => [
-                        'in_person',
-                        'telemedicine',
-                    ],
-                    'clinicType' => Clinic::TYPE_OUTPATIENT,
-                    'inpatientMode' =>
-                        Clinic::INPATIENT_MODE_ROUND_THE_CLOCK,
-                    'weekDays' => [],
-                    'inpatientWeekDays' => [],
-                    'inpatientVisitingWeekDays' => [],
-                ]
-            );
-        }
-
-        $clinic = Clinic::findOrFail($doctor->clinic_id);
         // clinic-telemedicine-timezones:timezone-index:v1:begin
         $clinicTimezoneOptions = \DateTimeZone::listIdentifiers(\DateTimeZone::ALL);
         $clinicTimezoneDefault = \App\Support\ClinicAppointmentTime::timezone(null);
@@ -247,59 +221,63 @@ class SettingsController extends SettingsBaseController
                     ->count(),
         ];
 
-        /*
-         * Доступные для добавления записи doctors: только те, кто ещё
-         * не привязан к клинике. Doctor-дубли медсестёр здесь не показываем.
-         */
-        $availableDoctors = Doctor::query()
-            ->where(
-                static function ($query): void {
-                    $query
-                        ->whereNull('clinic_id')
-                        ->orWhere('clinic_id', 0);
-                }
-            )
-            ->where(
-                static function ($query): void {
-                    $query
-                        ->whereNull('profession')
-                        ->orWhereNotIn(
-                            'profession',
-                            self::NURSE_POSITIONS
-                        );
-                }
-            )
-            ->orderBy('surname')
-            ->orderBy('name')
-            ->get();
+        $availableDoctors = collect();
+        $availableNurses = collect();
+        if ($canManageEmployees) {
+            /*
+             * Доступные для добавления записи doctors: только те, кто ещё
+             * не привязан к клинике. Doctor-дубли медсестёр здесь не показываем.
+             */
+            $availableDoctors = Doctor::query()
+                ->where(
+                    static function ($query): void {
+                        $query
+                            ->whereNull('clinic_id')
+                            ->orWhere('clinic_id', 0);
+                    }
+                )
+                ->where(
+                    static function ($query): void {
+                        $query
+                            ->whereNull('profession')
+                            ->orWhereNotIn(
+                                'profession',
+                                self::NURSE_POSITIONS
+                            );
+                    }
+                )
+                ->orderBy('surname')
+                ->orderBy('name')
+                ->get();
 
-        $availableDoctors->each(
-            function (Doctor $employee): void {
-                $status = $this->specialtiesToStatus([
-                    (string) ($employee->status ?? ''),
-                ]);
+            $availableDoctors->each(
+                function (Doctor $employee): void {
+                    $status = $this->specialtiesToStatus([
+                        (string) ($employee->status ?? ''),
+                    ]);
 
-                $employee->status = $status !== ''
-                    ? $status
-                    : null;
-            }
-        );
-
-        /*
-         * Доступные медсестры определяются только nurses.clinic_id.
-         * user_id здесь специально не участвует.
-         */
-        $availableNurses = Nurse::query()
-            ->where(
-                static function ($query): void {
-                    $query
-                        ->whereNull('clinic_id')
-                        ->orWhere('clinic_id', 0);
+                    $employee->status = $status !== ''
+                        ? $status
+                        : null;
                 }
-            )
-            ->orderBy('surname')
-            ->orderBy('name')
-            ->get();
+            );
+
+            /*
+             * Доступные медсестры определяются только nurses.clinic_id.
+             * user_id здесь специально не участвует.
+             */
+            $availableNurses = Nurse::query()
+                ->where(
+                    static function ($query): void {
+                        $query
+                            ->whereNull('clinic_id')
+                            ->orWhere('clinic_id', 0);
+                    }
+                )
+                ->orderBy('surname')
+                ->orderBy('name')
+                ->get();
+        }
 
         $clinicPhones = old(
             'phones',
@@ -337,10 +315,7 @@ class SettingsController extends SettingsBaseController
             ) ?: [];
         }
 
-        $clinicType = old(
-            'clinic_type',
-            $clinic->clinic_type ?: Clinic::TYPE_OUTPATIENT
-        );
+        $clinicType = $clinic->clinic_type ?: Clinic::TYPE_OUTPATIENT;
 
         $inpatientMode = old(
             'inpatient_mode',
@@ -407,10 +382,10 @@ class SettingsController extends SettingsBaseController
                     : false,
                 'from' => $item && $item->start_time
                     ? substr((string) $item->start_time, 0, 5)
-                    : '08:00',
+                    : self::OUTPATIENT_DEFAULT_START,
                 'to' => $item && $item->end_time
                     ? substr((string) $item->end_time, 0, 5)
-                    : '20:00',
+                    : self::OUTPATIENT_DEFAULT_END,
             ];
 
             $inpatientHours = (array) (
@@ -476,6 +451,8 @@ class SettingsController extends SettingsBaseController
                 'benefitClinicForm',
                 // clinic-benefit-requisites:index-compact:v1:end
                 'isPrivatePractice',
+                'canManageEmployees',
+                'showDoctorWorkspaceLinks',
                 'doctors',
                 'clinicDoctors',
                 'clinicNurses',
@@ -495,11 +472,9 @@ class SettingsController extends SettingsBaseController
     }
 
     public function update(
-        ClinicSettingsUpdateRequest $request
+        ScopedClinicSettingsUpdateRequest $request
     ): RedirectResponse {
-        $clinic = Clinic::findOrFail(
-            auth()->user()->doctor->clinic_id
-        );
+        $clinic = ClinicSettingsEntry::forRequest($request);
 
         // Запрещаем отправлять другой clinic_type даже вручную через HTTP.
         if ($request->filled('clinic_type')
@@ -511,6 +486,9 @@ class SettingsController extends SettingsBaseController
 
         DB::transaction(
             function () use ($request, $clinic): void {
+                // Сериализуем сохранение формы, в том числе создание ещё отсутствующих дней.
+                $clinic = Clinic::query()->lockForUpdate()->findOrFail($clinic->getKey());
+
                 // Тип учреждения фиксируется при создании в Filament.
                 // Здесь его нельзя изменять: амбулатория не превращается
                 // в стационар после сохранения обычной формы настроек.
@@ -604,27 +582,24 @@ class SettingsController extends SettingsBaseController
                     $clinic->clinic_type
                     === Clinic::TYPE_OUTPATIENT
                 ) {
-                    foreach (
-                        $request->array('working_hours')
-                        as $key => $value
-                    ) {
-                        ClinicWorkShedule::updateOrCreate(
-                            [
-                                'clinic_id' => $clinic->id,
-                                'day_number' =>
-                                    ClinicWorkShedule::dayToNumber(
-                                        $key
-                                    ),
-                            ],
-                            [
-                                'enabled' =>
-                                    (bool) ($value['enabled'] ?? false),
-                                'start_time' =>
-                                    $value['from'] ?? null,
-                                'end_time' =>
-                                    $value['to'] ?? null,
-                            ]
-                        );
+                    foreach ($request->array('working_hours') as $code => $hours) {
+                        $day = ClinicWorkShedule::firstOrNew([
+                            'clinic_id' => $clinic->getKey(),
+                            'day_number' => ClinicWorkShedule::dayToNumber($code),
+                        ]);
+                        $day->enabled = (bool) ($hours['enabled'] ?? false);
+                        $start = $hours['from'] ?? null;
+                        $end = $hours['to'] ?? null;
+
+                        if (!$day->enabled) {
+                            // Выходной хранится явно. При пустых полях сохраняем часы для повторного открытия.
+                            $start ??= $day->start_time ?? self::OUTPATIENT_DEFAULT_START;
+                            $end ??= $day->end_time ?? self::OUTPATIENT_DEFAULT_END;
+                        }
+
+                        $day->start_time = $start;
+                        $day->end_time = $end;
+                        $day->save();
                     }
                 }
 
@@ -663,6 +638,7 @@ class SettingsController extends SettingsBaseController
                                     ->orWhere('clinic_id', 0);
                             }
                         )
+                        ->lockForUpdate()
                         ->first();
 
                     if (!$employee) {
@@ -711,7 +687,7 @@ class SettingsController extends SettingsBaseController
         );
 
         return redirect()
-            ->route('doctors.settings.index')
+            ->route('doctors.settings.index', ['clinic_id' => $clinic->getKey()])
             ->with(
                 'success',
                 'Параметры клиники были успешно сохранены.'
@@ -727,15 +703,8 @@ class SettingsController extends SettingsBaseController
     public function updateEmployee(
         Request $request
     ): RedirectResponse {
-        $currentDoctor = auth()->user()->doctor;
-        $clinicId = (int) $currentDoctor->clinic_id;
-        $clinic = Clinic::findOrFail($clinicId);
-
-        abort_unless(
-            (int) $clinic->headmaster_id
-                === (int) $currentDoctor->id,
-            403
-        );
+        $clinic = ClinicSettingsEntry::forRequest($request);
+        $clinicId = (int) $clinic->getKey();
 
         $validator = Validator::make(
             $request->all(),
@@ -969,7 +938,7 @@ class SettingsController extends SettingsBaseController
         Cache::forget('clinic_' . $clinicId);
 
         return redirect()
-            ->route('doctors.settings.index')
+            ->route('doctors.settings.index', ['clinic_id' => $clinic->getKey()])
             ->with(
                 'employee_success',
                 'Данные сотрудника были успешно сохранены.'

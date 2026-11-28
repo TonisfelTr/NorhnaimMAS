@@ -308,6 +308,14 @@
                                     <h4>Карта приёма</h4>
                                     <div class="vh-panel-caption">Статус и протокол относятся только к этой записи.</div>
                                 </div>
+                                @if(config('registered_clinical.legacy_document_drafts_enabled') === true
+                                    && auth()->user()?->hasRole('doctors')
+                                    && (int) (auth()->user()?->doctor?->id ?? 0) === (int) $visit['doctor_id']
+                                    && $visit['has_protocol'] && !$visit['record_deleted'] && $visit['format'] === 'in_person')
+                                    <a class="btn btn-sm btn-outline-secondary" href="{{ route('registration.legacy-document-drafts.index',['patient'=>$patient->id,'record'=>$visit['id']]) }}">
+                                        <i class="bi bi-file-earmark-text me-1"></i>Черновики документов
+                                    </a>
+                                @endif
                                 @if($visit['has_protocol'])
                                     <a class="btn btn-sm btn-outline-primary" target="_blank" rel="noopener"
                                        href="{{ route('doctors.patients.visits.protocol.print', ['patient' => $patient->id, 'registryRecord' => $visit['id']]) }}">

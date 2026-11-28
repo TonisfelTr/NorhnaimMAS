@@ -1,17 +1,23 @@
 <?php
 
 use App\Models\User;
+use App\Support\RealtimeChannelAccess;
 use Illuminate\Support\Facades\Broadcast;
 
-// Each laboratory account is allowed to subscribe to ONE assigned clinic.
+// Never authorize the obsolete shared channel, including stale clients.
 Broadcast::channel(
     'laboratory.clinic.{clinicId}',
     static function (User $user, string $clinicId): bool {
-        return ctype_digit($clinicId)
-            && (int) $clinicId > 0
-            && method_exists($user, 'hasRole')
-            && $user->hasRole('laborant')
-            && (int) ($user->laboratory_clinic_id ?? 0) === (int) $clinicId;
+        return false;
+    },
+    ['guards' => ['web']]
+);
+
+// A user may subscribe only to their own channel in the assigned clinic.
+Broadcast::channel(
+    'laboratory.clinic.{clinicId}.user.{userId}',
+    static function (User $user, string $clinicId, string $userId): bool {
+        return RealtimeChannelAccess::laboratoryRecipient($user, $clinicId, $userId);
     },
     ['guards' => ['web']]
 );

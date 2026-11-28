@@ -40,7 +40,7 @@ final class TelemedicineSessionReminderService
 
         // Explicit UTC start timestamps only; past bookings, cancelled bookings and unverified
         // legacy civil times cannot produce reminders.
-        RegistryRecord::query()
+        PrivatePracticeBooking::excludePilotRecords(RegistryRecord::query())
             ->where('appointment_format', 'telemedicine')
             ->whereNull('deleted_at')
             ->whereNotNull('appointment_starts_at_utc')
@@ -63,6 +63,12 @@ final class TelemedicineSessionReminderService
                             ->where('clinic_id', $clinic->getKey())->first();
                         if (!$doctor || !$doctor->user || !$doctor->ready_for_telemedicine) continue;
 
+                        $session = DB::table('telemedicine_provider_sessions')
+                            ->where('registry_record_id', $record->getKey())
+                            ->first(['id', 'public_id', 'status', 'registry_record_id', 'patient_id',
+                                'doctor_id', 'clinic_id', 'clinical_hold_revision']);
+                        if (LegacyTelemedicineClinicalAccess::restriction($record, $session) !== null) continue;
+
                         $when = ClinicAppointmentTime::displayDate($record)?->format('d.m.Y H:i');
                         if (!$when) continue;
                         $when = $when . ' (' . ClinicAppointmentTime::timezone($clinic) . ')';
@@ -78,14 +84,8 @@ final class TelemedicineSessionReminderService
                         }
 
                         if ($remaining > $smsLead * 60 || !$sender->configured()) continue;
-                        $session = DB::table('telemedicine_provider_sessions')
-                            ->where('registry_record_id', $record->getKey())
-                            ->where('status', 'ready')
-                            ->where('patient_id', $record->patient_id)
-                            ->where('doctor_id', $doctor->getKey())
-                            ->where('clinic_id', $clinic->getKey())
-                            ->first(['id', 'public_id']);
-                        if (!$session) continue;
+                        if (!$session || $session->status !== 'ready'
+                            || LegacyTelemedicineClinicalAccess::restriction($record, $session) !== null) continue;
 
                         // No signed invitation or WebRTC bearer token is sent to clck.ru.
                         $shortener = app(TelemedicineShortLinkService::class);

@@ -2,17 +2,19 @@
 
 namespace App\Filament\Resources;
 
-use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
+use App\Filament\Support\PlatformReadOnlyResource;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Spatie\Permission\Models\Role;
-use Spatie\Permission\Models\Permission;
 use App\Filament\Resources\RoleResource\Pages;
 
 class RoleResource extends Resource
 {
+    use PlatformReadOnlyResource;
+
+    protected static bool $isGloballySearchable = false;
     protected static ?string $model = Role::class;
 
     protected static ?string $navigationIcon = 'heroicon-o-shield-check';
@@ -23,19 +25,7 @@ class RoleResource extends Resource
 
     public static function form(Form $form): Form
     {
-        return $form
-            ->schema([
-                Forms\Components\TextInput::make('name')
-                    ->label('Название роли')
-                    ->required()
-                    ->unique(ignoreRecord: true)
-                    ->columnSpanFull(),
-
-                Forms\Components\CheckboxList::make('permissions')
-                    ->label('Права')
-                    ->relationship('permissions', 'name')
-                    ->options(Permission::all()->pluck('name', 'id')),
-            ]);
+        return $form->schema([]);
     }
 
     public static function table(Table $table): Table
@@ -60,15 +50,9 @@ class RoleResource extends Resource
                     ->sortable(),
             ])
             ->filters([])
-            ->actions([
-                Tables\Actions\EditAction::make(),
-                Tables\Actions\DeleteAction::make(),
-            ])
-            ->bulkActions([
-                Tables\Actions\BulkActionGroup::make([
-                    Tables\Actions\DeleteBulkAction::make(),
-                ]),
-            ]);
+            ->actions([])
+            ->bulkActions([])
+            ->recordUrl(null);
     }
 
     public static function getPages(): array

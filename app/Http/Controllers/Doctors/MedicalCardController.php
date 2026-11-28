@@ -11,6 +11,7 @@ use App\Models\Patient;
 use App\Models\Clinic;
 use App\Models\RegistryRecord;
 use App\Support\HospitalPatientAccess;
+use App\Support\LegacyMedicalCardScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -165,6 +166,7 @@ class MedicalCardController extends Controller
             ->values();
 
         $resultRows = $research->results()
+            ->where('patient_id', $research->patient_id)
             ->get()
             ->keyBy('lab_parameter_id');
 
@@ -253,8 +255,9 @@ class MedicalCardController extends Controller
             });
 
         $originService = app(\App\Services\ClinicalRecordOriginService::class);
+        $scope = new LegacyMedicalCardScope($user, $patient);
 
-        $anamneses = $patient->anamneses()
+        $anamneses = $scope->apply($patient->anamneses()->getQuery())
             ->with('doctor')
             ->orderByDesc('created_at')
             ->get()
@@ -292,7 +295,7 @@ class MedicalCardController extends Controller
 
         $originService->decorate($anamneses);
 
-        $documents = $patient->documents()
+        $documents = $scope->apply($patient->documents()->getQuery())
             ->orderBy('created_at', 'desc')
             ->paginate();
         $documents->getCollection()->each(static function ($document): void {
@@ -300,12 +303,12 @@ class MedicalCardController extends Controller
         });
         $originService->decorate($documents->getCollection());
 
-        $medicalFilesCount = $patient->documents()
+        $medicalFilesCount = $scope->apply($patient->documents()->getQuery())
             ->medicalFile()
             ->count();
 
         if (!$isAdmin && ($researchID = $request->get('research'))) {
-            $patient->labResearches()
+            $scope->apply($patient->labResearches()->getQuery())
                 ->where('id', $researchID)
                 ->whereNotNull('result_showed_at')
                 ->update([
@@ -313,7 +316,7 @@ class MedicalCardController extends Controller
                 ]);
         }
 
-        $researches = $patient->labResearches()
+        $researches = $scope->apply($patient->labResearches()->getQuery())
             ->with('patient')
             ->orderByDesc('created_at')
             ->get()
@@ -347,7 +350,7 @@ class MedicalCardController extends Controller
             ->orderBy('created_at', 'desc')
             ->get();
 
-        $prescriptionCounts = $patient->prescriptions()
+        $prescriptionCounts = $scope->apply($patient->prescriptions()->getQuery())
             ->selectRaw('DATE(created_at) as prescription_date, generic_name, COUNT(*) as prescriptions_count')
             ->whereNotNull('generic_name')
             ->groupBy(DB::raw('DATE(created_at)'), 'generic_name')
@@ -356,12 +359,12 @@ class MedicalCardController extends Controller
                 return $row->prescription_date . '|' . $row->generic_name;
             });
 
-        $latestPrescriptionIds = $patient->prescriptions()
+        $latestPrescriptionIds = $scope->apply($patient->prescriptions()->getQuery())
             ->selectRaw('MAX(id) as id')
             ->whereNotNull('generic_name')
             ->groupBy(DB::raw('DATE(created_at)'), 'generic_name');
 
-        $prescriptions = $patient->prescriptions()
+        $prescriptions = $scope->apply($patient->prescriptions()->getQuery())
             ->with('drug')
             ->whereIn('id', $latestPrescriptionIds)
             ->orderByDesc('created_at')
@@ -394,8 +397,7 @@ class MedicalCardController extends Controller
             ]
         );
 
-        $medicationAssignments = \App\Models\PatientMedicationAssignment::query()
-            ->where('patient_id', (int) $patient->id)
+        $medicationAssignments = $scope->apply(\App\Models\PatientMedicationAssignment::query())
             ->orderByRaw(
                 "CASE status "
                 . "WHEN 'active' THEN 0 "
@@ -481,8 +483,7 @@ class MedicalCardController extends Controller
             ];
         });
 
-        $instrumentalResearches = $patient
-            ->instrumentalResearches()
+        $instrumentalResearches = $scope->apply($patient->instrumentalResearches()->getQuery())
             ->with([
                 'doctor:id,name,surname,patronym',
                 'media',
@@ -544,11 +545,11 @@ class MedicalCardController extends Controller
             $request, $patient, $visitAuditData
         );
         // clinic-telemedicine-timezones:provider-journal-navigation:v1:end
-        $patientDisability = $this->buildPatientDisabilityCard($patient, $user, $access);
+        $patientDisability = $this->buildPatientDisabilityCard($patient, $user, $access, $scope);
         $benefitPrescriptions = app(\App\Services\BenefitPrescriptionService::class)
             ->cardContext($request, $patient, $patientDisability);
 
-        $medicalCardContext = $this->buildMedicalCardViewContext($request, $patient, $user, $documents);
+        $medicalCardContext = $this->buildMedicalCardViewContext($request, $patient, $user, $documents, $scope);
 
         return view('doctors.reception.medical_card', array_merge(compact(
             'patient',
@@ -583,9 +584,12 @@ class MedicalCardController extends Controller
         Request $request,
         Patient $patient,
         ?\App\Models\User $user,
-        LengthAwarePaginator $documents
+        LengthAwarePaginator $documents,
+        LegacyMedicalCardScope $scope
     ): array {
-        $patient->loadMissing(['doctor', 'epicrises']);
+        $patient->loadMissing(['doctor']);
+        // Set the filtered relation: the legacy Blade also reads it directly.
+        $patient->setRelation('epicrises', $scope->apply($patient->epicrises()->getQuery())->get());
 
         $originService = app(\App\Services\ClinicalRecordOriginService::class);
         $originService->decorate($patient->epicrises);
@@ -829,7 +833,8 @@ class MedicalCardController extends Controller
     private function buildPatientDisabilityCard(
         Patient $patient,
         \App\Models\User $viewer,
-        HospitalPatientAccess $access
+        HospitalPatientAccess $access,
+        LegacyMedicalCardScope $scope
     ): array {
         $available = Schema::hasTable('patient_disability_records');
         $record = $available
@@ -844,7 +849,7 @@ class MedicalCardController extends Controller
             && (string) $expiry < today()->toDateString();
         $linkedDocument = null;
         if ($record?->evidence_document_id) {
-            $linkedDocument = $patient->documents()
+            $linkedDocument = $scope->apply($patient->documents()->getQuery())
                 ->whereKey($record->evidence_document_id)->first(['id', 'name']);
         }
         $hasPaperDetails = filled($record?->document_number) && filled($record?->issued_by);
@@ -882,7 +887,7 @@ class MedicalCardController extends Controller
             return Carbon::parse($value)->format('d.m.Y');
         };
         $documents = $available && Schema::hasTable('medicine_documents')
-            ? $patient->documents()->orderByDesc('created_at')
+            ? $scope->apply($patient->documents()->getQuery())->orderByDesc('created_at')
                 ->limit(75)->get(['id', 'name'])
                 ->map(static fn ($document): array => [
                     'id' => $document->id,
@@ -1044,8 +1049,9 @@ class MedicalCardController extends Controller
             $viewerDoctor = $viewer?->doctor()->first();
             if ($viewerDoctor?->clinic_id) {
                 $base->where('clinic_id', $viewerDoctor->clinic_id);
-            } elseif ($viewerDoctor) {
-                $base->where('doctor_id', $viewerDoctor->getKey());
+            } elseif ($viewerDoctor && $viewerDoctor->clinic_id !== null && (int) $viewerDoctor->clinic_id === 0) {
+                $base->where('doctor_id', $viewerDoctor->getKey())
+                    ->where('clinic_id', 0);
             } else {
                 $base->whereRaw('1 = 0');
             }

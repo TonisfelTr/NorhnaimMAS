@@ -22,6 +22,13 @@ final class PatientNotificationClinicResolver
         }
 
         try {
+            if ($explicitClinicId === 0
+                && preg_match('/^appointment:(?:record:|reminder:day-before:)([1-9][0-9]*)(?::.*)?$/D',$eventKey,$private)
+                && Schema::hasColumn('registry_records','private_online_booking')
+                && DB::table('registry_records')->where('id',(int)$private[1])->where('patient_id',$patientId)
+                    ->where('clinic_id',0)->where('private_online_booking',true)->exists()) {
+                return null; // A private appointment never belongs to a real clinic.
+            }
             $id = null;
             $table = null;
             $preferredDoctor = 'doctor_id';

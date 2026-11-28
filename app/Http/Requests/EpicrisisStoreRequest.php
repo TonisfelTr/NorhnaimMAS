@@ -22,7 +22,9 @@ class EpicrisisStoreRequest extends FormRequest
     public function rules(): array
     {
         return [
-            //
+            'text' => ['required', 'string'],
+            'diagnose_id' => ['required', 'integer', 'exists:diagnoses,id'],
+            'created_at' => ['required', 'date'],
         ];
     }
 }

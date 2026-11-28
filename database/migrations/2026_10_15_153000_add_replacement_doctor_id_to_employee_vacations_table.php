@@ -26,8 +26,8 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('employee_vacations', function (Blueprint $table) {
-            $table->dropConstrainedForeignId('replacement_doctor_id');
-            $table->dropConstrainedForeignId('replacement_nurse_id');
+            $table->dropConstrainedForeignId('replace_doctor_id');
+            $table->dropConstrainedForeignId('replace_nurse_id');
         });
     }
 };

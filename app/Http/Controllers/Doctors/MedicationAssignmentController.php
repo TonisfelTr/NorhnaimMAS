@@ -6,9 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\ContraindicationsType;
 use App\Models\Drug;
 use App\Models\Patient;
-use App\Models\PatientCondition;
+use App\Models\Doctor;
 use App\Models\PatientMedicationAssignment;
 use App\Support\HospitalPatientAccess;
+use App\Support\LegacyMedicationContextAccess;
+use App\Services\ClinicalRecordOriginService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -52,11 +54,11 @@ class MedicationAssignmentController extends Controller
         $drug = Drug::query()->findOrFail((int) $data['drug_id']);
         $clinic = $doctor->clinic;
 
-        PatientMedicationAssignment::query()->create([
+        $assignment = PatientMedicationAssignment::query()->create([
             'patient_id' => (int) $patient->id,
             'drug_id' => (int) $drug->id,
             'doctor_id' => (int) $doctor->id,
-            'clinic_id' => $clinic?->id ? (int) $clinic->id : null,
+            'clinic_id' => (int) $doctor->clinic_id,
             'created_by_user_id' => $request->user()?->id,
             'drug_name_snapshot' => (string) $drug->name,
             'generic_name_snapshot' => (string) ($drug->latin_name ?? ''),
@@ -76,8 +78,9 @@ class MedicationAssignmentController extends Controller
             'missed_dose_instructions' => $this->nullableText($data['missed_dose_instructions'] ?? null),
             'overdose_actions' => trim((string) $data['overdose_actions']),
             'warning_signs' => $this->nullableText($data['warning_signs'] ?? null),
-            'reference_snapshot' => $this->referenceSnapshot($patient, $drug),
+            'reference_snapshot' => $this->referenceSnapshot($patient, $drug, $doctor),
         ]);
+        app(ClinicalRecordOriginService::class)->captureRecord($assignment);
 
         return redirect()
             ->route('doctors.patients.medical_card', [
@@ -100,16 +103,8 @@ class MedicationAssignmentController extends Controller
             404
         );
 
-        // Only the authoring doctor or a doctor from the same captured clinic
-        // may finish/cancel the assignment.
-        abort_unless(
-            (int) $assignment->doctor_id === (int) $doctor->id
-            || (
-                $assignment->clinic_id
-                && (int) $assignment->clinic_id === (int) $doctor->clinic_id
-            ),
-            403
-        );
+        // The route middleware also verifies historical provenance.
+        abort_unless((int) $assignment->doctor_id === (int) $doctor->id, 403);
 
         $data = $request->validate([
             'status' => [
@@ -149,10 +144,10 @@ class MedicationAssignmentController extends Controller
         Drug $drug,
         HospitalPatientAccess $access
     ): JsonResponse {
-        $this->doctorFor($request, $patient, $access);
+        $doctor = $this->doctorFor($request, $patient, $access);
 
         return response()->json(
-            $this->referenceSnapshot($patient, $drug)
+            $this->referenceSnapshot($patient, $drug, $doctor)
         )->header('Cache-Control', 'private, no-store');
     }
 
@@ -161,21 +156,14 @@ class MedicationAssignmentController extends Controller
         Patient $patient,
         HospitalPatientAccess $access
     ) {
-        $user = $request->user();
-
-        abort_unless(
-            $user
-            && $user->hasRole('doctors')
-            && $access->canRead($user, $patient),
-            403
-        );
-
-        return $user->doctor()->with('clinic')->firstOrFail();
+        return app(LegacyMedicationContextAccess::class)
+            ->patient($request->user(), (int) $patient->id)->load('clinic');
     }
 
     private function referenceSnapshot(
         Patient $patient,
-        Drug $drug
+        Drug $drug,
+        Doctor $doctor
     ): array {
         $indications = DB::table('medicine_indications')
             ->join(
@@ -255,7 +243,8 @@ class MedicationAssignmentController extends Controller
 
         $patientWarnings = $this->patientContraindicationMatches(
             $patient,
-            collect($contraindications)
+            collect($contraindications),
+            $doctor
         );
 
         return [
@@ -269,6 +258,7 @@ class MedicationAssignmentController extends Controller
             'contraindications' => $contraindications,
             'side_effects' => $sideEffects,
             'patient_warnings' => $patientWarnings,
+            'clinical_context_complete' => false,
             'pregnancy_allowed' => (bool) ($drug->pregnancy ?? false),
             'lactation_allowed' => (bool) ($drug->lactation ?? false),
             'generated_at' => now()->toIso8601String(),
@@ -277,13 +267,16 @@ class MedicationAssignmentController extends Controller
 
     private function patientContraindicationMatches(
         Patient $patient,
-        $contraindications
+        $contraindications,
+        Doctor $doctor
     ): array {
-        $warnings = [];
+        $warnings = [[
+            'type' => 'context_incomplete',
+            'label' => 'Клинические данные неполны',
+            'message' => 'Проверяются только собственные записи с подтверждённым происхождением и возраст. Отсутствие совпадений не означает отсутствие противопоказаний. Врач обязан сверить полный анамнез, аллергии, актуальные лекарства и результаты исследований.',
+        ]];
 
-        $conditionNames = PatientCondition::query()
-            ->where('patient_id', (int) $patient->id)
-            ->where('status', 'active')
+        $conditionNames = app(LegacyMedicationContextAccess::class)->conditions($doctor, $patient)
             ->with('condition:id,name')
             ->get()
             ->pluck('condition.name')

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
+use App\Services\ClinicSettingsEntry;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -14,8 +15,7 @@ class LockClinicTypeMiddleware
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $clinic = $request->user()?->doctor?->clinic;
-        abort_unless($clinic, 403);
+        $clinic = ClinicSettingsEntry::forRequest($request);
 
         $actualType = (string) $clinic->clinic_type;
         $incoming = $request->input('clinic_type');

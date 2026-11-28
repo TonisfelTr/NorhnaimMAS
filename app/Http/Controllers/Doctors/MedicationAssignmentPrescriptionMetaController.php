@@ -5,11 +5,11 @@ namespace App\Http\Controllers\Doctors;
 use App\Http\Controllers\Controller;
 use App\Models\Drug;
 use App\Models\Patient;
+use App\Models\MedicalPrescription;
+use App\Support\LegacyMedicalCardScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 class MedicationAssignmentPrescriptionMetaController extends Controller
 {
@@ -28,7 +28,7 @@ class MedicationAssignmentPrescriptionMetaController extends Controller
             : null;
 
         abort_unless(
-            $doctor && (int) ($doctor->clinic_id ?? 0) > 0,
+            $user && $user->hasRole('doctors') && $doctor && (int) ($doctor->clinic_id ?? 0) > 0,
             403,
             'У текущего врача не определена клиника.'
         );
@@ -48,74 +48,28 @@ class MedicationAssignmentPrescriptionMetaController extends Controller
             )
         );
 
-        $query = DB::table('medical_prescriptions as mp')
-            ->leftJoin(
-                'doctors as d',
-                'd.id',
-                '=',
-                'mp.doctor_id'
-            )
-            ->where(
-                'mp.patient_id',
-                (int) $patient->id
-            )
-            ->whereNull('mp.deleted_at')
-            ->where(function ($q) use ($names): void {
-                foreach ($names as $index => $name) {
-                    if ($index === 0) {
-                        $q->whereRaw(
-                            'LOWER(mp.generic_name) = LOWER(?)',
-                            [$name]
-                        );
-                    } else {
-                        $q->orWhereRaw(
-                            'LOWER(mp.generic_name) = LOWER(?)',
-                            [$name]
-                        );
-                    }
+        $scope = new LegacyMedicalCardScope($user, $patient);
+        $query = $scope->apply(MedicalPrescription::query());
+        if ($names === []) {
+            $query->whereRaw('1 = 0');
+        } else {
+            $query->where(function ($q) use ($names): void {
+                foreach ($names as $name) {
+                    $q->orWhereRaw('LOWER(medical_prescriptions.generic_name) = LOWER(?)', [$name]);
                 }
             });
-
-        if (
-            Schema::hasColumn(
-                'medical_prescriptions',
-                'clinic_id'
-            )
-        ) {
-            $query->where(
-                function ($q) use ($clinicId): void {
-                    $q->where(
-                        'mp.clinic_id',
-                        $clinicId
-                    )->orWhere(
-                        function ($legacy) use ($clinicId): void {
-                            $legacy
-                                ->whereNull('mp.clinic_id')
-                                ->where(
-                                    'd.clinic_id',
-                                    $clinicId
-                                );
-                        }
-                    );
-                }
-            );
-        } else {
-            $query->where(
-                'd.clinic_id',
-                $clinicId
-            );
         }
 
-        $first = $query
+        $first = $query->toBase()
             ->orderByRaw(
-                'COALESCE(mp.issued_at, mp.created_at) ASC'
+                'COALESCE(medical_prescriptions.issued_at, medical_prescriptions.created_at) ASC'
             )
-            ->orderBy('mp.id')
+            ->orderBy('medical_prescriptions.id')
             ->select([
-                'mp.id',
-                'mp.issued_at',
-                'mp.created_at',
-                'mp.clinic_id',
+                'medical_prescriptions.id',
+                'medical_prescriptions.issued_at',
+                'medical_prescriptions.created_at',
+                'medical_prescriptions.clinic_id',
             ])
             ->first();
 

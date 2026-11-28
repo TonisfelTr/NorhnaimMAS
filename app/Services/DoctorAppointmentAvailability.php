@@ -16,6 +16,7 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -34,14 +35,15 @@ final class DoctorAppointmentAvailability
         int $clinicId,
         string $date,
         int $durationMinutes,
-        string $appointmentFormat = 'in_person'
+        string $appointmentFormat = 'in_person',
+        bool $useClinicMembership = false
     ): array {
         $this->validateFormat($appointmentFormat);
         $this->validateDuration($durationMinutes);
         $zone = $this->timezone($clinicId);
         $day = $this->parseDate($date, $zone);
         $now = new DateTimeImmutable('now', $zone);
-        [$working, $message] = $this->workingDay($doctor, $clinicId, $day, $appointmentFormat);
+        [$working, $message] = $this->workingDay($doctor, $clinicId, $day, $appointmentFormat, $useClinicMembership);
         $minimumStart = 0;
         if ($date < $now->format('Y-m-d')) {
             $minimumStart = 1440;
@@ -96,7 +98,8 @@ final class DoctorAppointmentAvailability
         int $clinicId,
         DateTimeInterface $start,
         int $durationMinutes,
-        string $appointmentFormat = 'in_person'
+        string $appointmentFormat = 'in_person',
+        bool $useClinicMembership = false
     ): void {
         $this->validateFormat($appointmentFormat);
         $this->validateDuration($durationMinutes);
@@ -118,7 +121,7 @@ $end = $local->setTimezone(new DateTimeZone('UTC'))
         if ($local->format('Y-m-d') !== $end->format('Y-m-d')) {
             $this->reject('Приём должен полностью укладываться в один рабочий день. Ночные смены не поддерживаются.');
         }
-        [$working, $message] = $this->workingDay($doctor, $clinicId, $local->setTime(0, 0), $appointmentFormat);
+        [$working, $message] = $this->workingDay($doctor, $clinicId, $local->setTime(0, 0), $appointmentFormat, $useClinicMembership, true);
         $minute = (int) $local->format('H') * 60 + (int) $local->format('i');
         if (!Intervals::covers($working, $minute, $durationMinutes)) {
             $hours = implode(', ', array_map(static fn (array $interval): string =>
@@ -129,6 +132,36 @@ $end = $local->setTimezone(new DateTimeZone('UTC'))
                 $hours
             ));
         }
+    }
+
+    /** Shared local-document and administrative booking policy. The caller must authorize the workplace.
+     *  Pass the actual appointment instant; convert it to the clinic's local date, not the device/doctor date.
+     *  For a write, caller must retain the transaction through persistence.
+     */
+    public function bookingRestriction(Doctor $doctor, int $clinicId, DateTimeInterface $at, bool $lockEligibility = false): ?string
+    {
+        if ($clinicId <= 0 || (int) $doctor->id <= 0) {
+            return 'Врач не относится к выбранной клинике.';
+        }
+        if (app(RegistrationClinicalHolds::class)->clinicBlocked((int) $doctor->id, $clinicId, $lockEligibility)) {
+            return RegistrationClinicalHolds::UNAVAILABLE;
+        }
+        if (app(RegistrationBookingHolds::class)->clinicBlocked((int) $doctor->id, $clinicId, $lockEligibility)) {
+            return RegistrationBookingHolds::UNAVAILABLE;
+        }
+        if (RegistrationBookingEligibility::enabled()) {
+            $eligibility = app(RegistrationBookingEligibility::class);
+            $zone = $this->timezone($clinicId);
+            $today = now($zone)->toDateString();
+            $date = DateTimeImmutable::createFromInterface($at)->setTimezone($zone)->format('Y-m-d');
+            if (!$eligibility->doctorAllows((int) $doctor->id, $today, $date, $lockEligibility)) {
+                return RegistrationBookingEligibility::DOCTOR_UNAVAILABLE;
+            }
+            if (!$eligibility->clinicAllows($clinicId, $today, $date, $lockEligibility)) {
+                return RegistrationBookingEligibility::CLINIC_UNAVAILABLE;
+            }
+        }
+        return null;
     }
 
     private function timezone(int $clinicId): DateTimeZone
@@ -179,11 +212,23 @@ $end = $local->setTimezone(new DateTimeZone('UTC'))
         Doctor $doctor,
         int $clinicId,
         DateTimeImmutable $day,
-        string $appointmentFormat
+        string $appointmentFormat,
+        bool $useClinicMembership = false,
+        bool $lockEligibility = false
     ): array {
         $telemedicine = $appointmentFormat === 'telemedicine';
-        if ($clinicId <= 0 || (int) $doctor->clinic_id !== $clinicId || (int) $doctor->id <= 0) {
+        $member = $useClinicMembership
+            ? DB::table('clinic_doctors')->where('clinic_id', $clinicId)->where('doctor_id', $doctor->id)
+                ->where('status', 'active')
+                ->where(fn ($q) => $q->whereNull('started_at')->orWhereDate('started_at', '<=', $day->format('Y-m-d')))
+                ->where(fn ($q) => $q->whereNull('ended_at')->orWhereDate('ended_at', '>=', $day->format('Y-m-d')))->exists()
+            : (int) $doctor->clinic_id === $clinicId;
+        if ($clinicId <= 0 || !$member || (int) $doctor->id <= 0) {
             return [[], 'Врач не относится к выбранной клинике.'];
+        }
+        $restriction = $this->bookingRestriction($doctor, $clinicId, $day, $lockEligibility);
+        if ($restriction !== null) {
+            return [[], $restriction];
         }
         if (!Schema::hasTable('employee_work_schedules')) {
             return [[], 'Расписание сотрудников недоступно. Обратитесь к администратору клиники.'];
@@ -196,7 +241,7 @@ $end = $local->setTimezone(new DateTimeZone('UTC'))
         $date = $day->format('Y-m-d');
         $weekday = (int) $day->format('N');
         if (Schema::hasTable('employee_vacations')
-            && EmployeeVacation::query()->where('clinic_id', $clinicId)
+            && EmployeeVacation::query()->when(!$useClinicMembership, fn ($q) => $q->where('clinic_id', $clinicId))
                 ->where('employee_type', 'doctor')->where('employee_id', $doctor->id)
                 ->where('status', 'approved')->whereDate('date_from', '<=', $date)
                 ->whereDate('date_to', '>=', $date)->exists()) {
@@ -210,6 +255,7 @@ $end = $local->setTimezone(new DateTimeZone('UTC'))
         $cabinets = $telemedicine
             ? collect()
             : ClinicCabinet::query()->where('clinic_id', $clinicId)->where('enabled', true)
+                ->when($useClinicMembership, fn ($q) => $q->where('cabinet_type', ClinicCabinet::TYPE_DOCTOR))
                 ->where(static function ($query) use ($doctor): void {
                     $query->where('doctor_id', $doctor->id)->orWhere('replace_doctor_id', $doctor->id);
                 })

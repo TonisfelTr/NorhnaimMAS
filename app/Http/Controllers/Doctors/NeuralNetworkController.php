@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Doctors;
 use App\Http\Controllers\Controller;
 use App\Models\Patient;
 use App\Services\AnamnesisAnalyzeService;
+use App\Support\LegacyMedicalDocumentAiBoundary;
+use App\Support\LegacyMedicationContextAccess;
 use App\Services\MedicalDocuments\ContinueTreatmentAiService;
 use App\Services\MedicalDocuments\EpicrisisAiService;
 use App\Services\MedicalDocuments\MedicalCertificateAiService;
@@ -22,33 +24,25 @@ final class NeuralNetworkController extends Controller
     {
         $mode = (string) $request->input('mode');
 
-        if ($mode === 'psychiatrist_conclusion') {
-            return $this->generatePsychiatristConclusion($request);
-        }
-
-        if ($mode === 'medical_extract') {
-            return $this->generateMedicalExtract($request);
-        }
-
-        if ($mode === 'epicrisis') {
-            return $this->generateEpicrisis($request);
-        }
-
-        if ($mode === 'medical_certificate') {
-            return $this->generateMedicalCertificate($request);
-        }
-
-        if ($mode === 'continue_treatment') {
-            return $this->generateContinueTreatment($request);
+        if (in_array($mode, LegacyMedicalDocumentAiBoundary::MODES, true)) {
+            return LegacyMedicalDocumentAiBoundary::unavailable();
         }
 
         $data = $request->validate([
             'text' => ['required', 'string', 'min:3'],
-            'patient_id' => ['nullable', 'integer', 'exists:patients,id'],
+            'patient_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
         $text = trim((string) $data['text']);
         $patientId = $this->resolvePatientId($request, $data);
+        // Preserve text-only analysis for an authorized legacy doctor, but never
+        // read another patient's demographics via a forged request parameter.
+        $access = app(LegacyMedicationContextAccess::class);
+        if ($patientId !== null) {
+            $access->patient($request->user(), $patientId);
+        } else {
+            $access->doctor($request->user());
+        }
 
         // Регистр исходного анамнеза сохраняем: сервис сам выполняет нормализацию,
         // а дословные evidence должны совпадать с исходным текстом.

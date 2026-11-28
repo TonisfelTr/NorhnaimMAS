@@ -39,6 +39,10 @@
         </div>
     @endif
 
+    @if(!$blockedReason)
+        <p><a class="patient-booking-primary" href="{{ route('patients.private-booking.index') }}">Запись к частному врачу</a></p>
+    @endif
+
     @if($blockedReason)
         <section class="patient-booking-blocked">
             <div class="patient-booking-blocked__icon"><i class="bi bi-calendar-x"></i></div>

@@ -3,37 +3,20 @@
 namespace App\Filament\Resources\UserResource\Pages;
 
 use App\Filament\Resources\UserResource;
-use Filament\Actions;
 use Filament\Resources\Pages\EditRecord;
+use Illuminate\Database\Eloquent\Model;
 
 class EditUser extends EditRecord
 {
     protected static string $resource = UserResource::class;
 
-    protected ?bool $hasDatabaseTransactions = true;
+    public function mount(int | string $record): void { abort(403); }
 
-    private array $doctorFormData = [];
+    public function hydrate(): void { $this->authorizeAccess(); }
 
-    protected function mutateFormDataBeforeFill(array $data): array
-    {
-        return array_merge($data, UserResource::doctorFormValues($this->record));
-    }
+    protected function authorizeAccess(): void { abort(403); }
 
-    protected function mutateFormDataBeforeSave(array $data): array
-    {
-        $this->doctorFormData = UserResource::pullDoctorFields($data);
+    protected function handleRecordUpdate(Model $record, array $data): Model { abort(403); }
 
-        return $data;
-    }
-
-    protected function afterSave(): void
-    {
-        // Updating the existing user's doctor profile. Does not create duplicates.
-        UserResource::saveDoctorProfile($this->record, $this->doctorFormData);
-    }
-
-    protected function getHeaderActions(): array
-    {
-        return [Actions\DeleteAction::make()];
-    }
+    protected function getHeaderActions(): array { return []; }
 }

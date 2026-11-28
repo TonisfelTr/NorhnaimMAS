@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Events\PatientNotificationCountsChanged;
 use App\Models\User;
+use App\Support\RealtimeChannelAccess;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -43,7 +44,8 @@ final class PatientNotificationRealtimePublisher
                 return;
             }
             $user = User::query()->find($userId);
-            if (!$user || !$user->hasRole('patients')) {
+            // Never publish counters to an account whose current subscription is forbidden.
+            if (!$user || !RealtimeChannelAccess::patient($user, $userId)) {
                 return;
             }
 

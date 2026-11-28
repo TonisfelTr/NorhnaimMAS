@@ -8,9 +8,12 @@ use App\Models\Drug;
 use App\Models\LabParameter;
 use App\Models\LabResearchTemplate;
 use App\Models\Patient;
-use App\Models\PatientCondition;
+use App\Models\PatientClinic;
+use App\Services\PatientClinicDiagnosisService;
+use App\Support\LegacyMedicationContextAccess;
 use App\Models\Test;
 use App\Support\PatientCareScope;
+use App\Support\LegacyPrescriptionAccess;
 use Filament\Forms\Components\Builder;
 use \Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,7 +43,7 @@ class AjaxController extends Controller
     public function getDoctors(): JsonResponse {
         return response()->json([
             'status' => 'success',
-            'items' => Doctor::whereNotIn('status', self::PSYCHIATRISTIC_DOCTORS)
+            'items' => Doctor::query()->legacyDirectory()->whereNotIn('status', self::PSYCHIATRISTIC_DOCTORS)
                     ->get(['id', 'name', 'surname', 'patronym', 'status'])
                     ->toArray()
             ]);
@@ -49,7 +52,7 @@ class AjaxController extends Controller
     public function getPsyDoctors(): JsonResponse {
         return response()->json([
             'status' => 'success',
-            'items' => Doctor::whereIn('status', self::PSYCHIATRISTIC_DOCTORS)
+            'items' => Doctor::query()->legacyDirectory()->whereIn('status', self::PSYCHIATRISTIC_DOCTORS)
                         ->get(['id', 'name', 'surname', 'patronym', 'status'])
                         ->toArray()
         ]);
@@ -60,7 +63,7 @@ class AjaxController extends Controller
 
         return response()->json([
             'status' => 'success',
-            'items' => PatientCareScope::forPatients(Patient::query(), $scope)
+            'items' => PatientCareScope::forPatients(app(LegacyPrescriptionAccess::class)->searchPatients(($request ?? request())->user()), $scope)
                 ->get(['id', 'name', 'surname', 'patronym'])
                 ->toArray()
             ]);
@@ -136,7 +139,7 @@ class AjaxController extends Controller
 
         $terms = preg_split('/\s+/u', $search, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
-        $patients = PatientCareScope::forPatients(Patient::query(), $scope)
+        $patients = PatientCareScope::forPatients(app(LegacyPrescriptionAccess::class)->searchPatients($request->user()), $scope)
             ->with('diagnose')
             ->where(function ($query) use ($terms): void {
                 foreach ($terms as $term) {
@@ -211,7 +214,8 @@ class AjaxController extends Controller
             ?: $request->query('term', '')
         ));
 
-        $patientId = $request->integer('patient_id') ?: null;
+        $input = $request->validate(['patient_id'=>['nullable','integer','min:1'], 'page'=>['nullable','integer','min:1','max:100000']]);
+        $patientId = isset($input['patient_id']) ? (int) $input['patient_id'] : null;
 
         $indicationSource = mb_strtolower(
             trim((string) $request->query('indication_source', ''))
@@ -285,23 +289,9 @@ class AjaxController extends Controller
          * Фильтры, зависящие от пациента.
          */
         if ($patientId !== null) {
-            $patient = Patient::query()
-                ->select([
-                    'id',
-                    'diagnose_id',
-                    'birth_at',
-                ])
-                ->find($patientId);
-
-            if (!$patient) {
-                return response()->json([
-                    'results' => [],
-                    'pagination' => [
-                        'more' => false,
-                    ],
-                    'message' => 'Пациент не найден.',
-                ]);
-            }
+            $context = app(LegacyMedicationContextAccess::class);
+            $doctor = $context->patient($request->user(), $patientId);
+            $patient = app(LegacyPrescriptionAccess::class)->patient($doctor, $patientId);
 
             /*
              * Фильтрация по диагнозу включается только при выборе
@@ -310,35 +300,23 @@ class AjaxController extends Controller
              * В режиме «Не указывать» диагноз не ограничивает поиск.
              */
             if ($indicationSource !== '') {
-                $diagnosisIds = collect([
-                    $patient->diagnose_id,
-                ]);
-
-                if (method_exists($patient, 'diagnoses')) {
-                    $diagnosisIds = $diagnosisIds->merge(
-                        $patient->diagnoses()
-                            ->pluck('diagnoses.id')
-                    );
-                }
-
-                $diagnosisIds = $diagnosisIds
-                    ->filter()
-                    ->map(
-                        static fn ($diagnosisId): int =>
-                        (int) $diagnosisId
-                    )
-                    ->unique()
-                    ->values();
-
-                if ($diagnosisIds->isEmpty()) {
+                // Only the explicitly assigned clinic diagnosis, never patients.diagnose_id.
+                // The shared private-practice sentinel is not a clinic diagnosis scope.
+                $clinicId = (int) $doctor->clinic_id;
+                $linked = $clinicId > 0 && PatientClinic::query()
+                    ->where('patient_id', $patient->id)->where('clinic_id', $clinicId)
+                    ->where('is_active', true)->exists();
+                $current = $linked ? app(PatientClinicDiagnosisService::class)
+                    ->currentForClinic((int) $patient->id, $clinicId) : null;
+                if (!$current || $current->source !== 'clinic_manual_current'
+                    || !$current->set_at || !$current->diagnose_id) {
                     return response()->json([
-                        'results' => [],
-                        'pagination' => [
-                            'more' => false,
-                        ],
-                        'message' => 'У пациента не указан диагноз.',
-                    ]);
+                        'results' => [], 'pagination' => ['more' => false],
+                        'clinical_context_complete' => false,
+                        'message' => 'Нет подтверждённого диагноза в текущей клинике. Выберите поиск без фильтра показаний и проверьте инструкцию самостоятельно.',
+                    ])->header('Cache-Control', 'private, no-store');
                 }
+                $diagnosisIds = [(int) $current->diagnose_id];
 
                 $drugsQuery->whereHas(
                     'indications',
@@ -348,8 +326,9 @@ class AjaxController extends Controller
                     ): void {
                         $query->whereIn(
                             'diagnose_id',
-                            $diagnosisIds->all()
+                            $diagnosisIds
                         );
+                        $query->whereNull('medicine_indications.deleted_at');
 
                         if ($indicationSource === 'russia') {
                             $query->where(
@@ -372,9 +351,7 @@ class AjaxController extends Controller
              * Получаем активные состояния пациента, которые могут
              * являться противопоказаниями для препаратов.
              */
-            $patientConditionNames = PatientCondition::query()
-                ->where('patient_id', $patientId)
-                ->where('status', 'active')
+            $patientConditionNames = $context->conditions($doctor, $patient)
                 ->with('condition:id,name')
                 ->get()
                 ->pluck('condition.name')
@@ -491,8 +468,8 @@ class AjaxController extends Controller
          * существует ли следующая страница Select2.
          */
         $drugs = $drugsQuery
-            ->orderBy('name')
-            ->forPage($page, $perPage + 1)
+            ->orderBy('name')->orderBy('id')
+            ->offset(($page - 1) * $perPage)->limit($perPage + 1)
             ->get();
 
         $hasMore = $drugs->count() > $perPage;
@@ -519,12 +496,13 @@ class AjaxController extends Controller
             )
             ->values();
 
-        return response()->json([
+        $response = response()->json([
             'results' => $results,
-            'pagination' => [
-                'more' => $hasMore,
-            ],
+            'pagination' => ['more' => $hasMore],
+            'clinical_context_complete' => false,
+            'message' => 'Справочный поиск. Доступный клинический контекст неполон; отсутствие исключений не подтверждает безопасность препарата.',
         ]);
+        return $response->header('Cache-Control', 'private, no-store');
     }
 
     public function getDrugForms($drugId)
@@ -578,11 +556,8 @@ class AjaxController extends Controller
     public function searchPatientFor(int $id, ?Request $request = null): JsonResponse
     {
         $scope = $this->patientSearchScope($request ?? request());
-        $patient = Patient::query()
-            ->with([
-                'doctor',
-                'diagnose',
-            ])
+        $patient = app(LegacyPrescriptionAccess::class)->searchPatients(($request ?? request())->user())
+            ->with(['doctor', 'diagnose'])
             ->findOrFail($id);
 
         if ($scope !== 'all') {

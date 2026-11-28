@@ -18,6 +18,12 @@ final class AuthController extends Controller
     {
         $data = $r->validate(['email' => ['required', 'email', 'max:255'], 'password' => ['required', 'string']]);
         if (!Auth::attempt($data, false)) throw ValidationException::withMessages(['email' => 'Неверный email или пароль.']);
+        if (\App\Models\Banned::isActiveFor(Auth::id())) {
+            Auth::logout();
+            request()->session()->invalidate();
+            request()->session()->regenerateToken();
+            throw ValidationException::withMessages(['email' => 'Ваш аккаунт заблокирован.']);
+        }
         $r->session()->regenerate();
         $u = $r->user();
         if (!method_exists($u, 'hasRole') || !$u->hasRole('laborant') || !$u->laboratory_clinic_id) {

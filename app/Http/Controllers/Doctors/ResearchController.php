@@ -25,7 +25,7 @@ class ResearchController extends Controller
         $labResearch->comment = $request->comment;
         $labResearch->parameters = $request->param_ids;
         $labResearch->patient_id = $patient->id;
-        $labResearch->doctor_id = auth()->user()->doctor()?->first()->id ?? 18;
+        $labResearch->doctor_id = $request->user()->doctor()->firstOrFail()->id;
         $labResearch->sample_type = $request->sampleType;
         $labResearch->save();
 
@@ -86,23 +86,8 @@ class ResearchController extends Controller
 
     public function print(DirectionPrintRequest $request, LabResearch $labResearch, Patient $patient)
     {
-        $doctor = $patient->doctor()->first();
-
-        if (!$doctor && auth()->check()) {
-            $doctor = auth()->user()->doctor()->first();
-        }
-
-        $clinic = null;
-
-        if ($doctor) {
-            if (method_exists($doctor, 'clinic')) {
-                $clinic = $doctor->clinic()->first();
-            }
-
-            if (!$clinic && !empty($doctor->clinic_id)) {
-                $clinic = Clinic::find($doctor->clinic_id);
-            }
-        }
+        $doctor = $labResearch->doctor()->firstOrFail();
+        $clinic = app(\App\Support\LegacyMedicalRecordAccess::class)->historicalLabClinic($labResearch);
 
         $row = DB::select("
             SELECT
@@ -118,9 +103,9 @@ class ResearchController extends Controller
                 ) AS parameters
             FROM lab_research_results r
                 JOIN lab_parameters p ON r.lab_parameter_id = p.id
-            WHERE r.lab_research_id = ?
+            WHERE r.lab_research_id = ? AND r.patient_id = ?
             GROUP BY r.lab_research_id
-        ", [$labResearch->id]);
+        ", [$labResearch->id, $patient->id]);
 
         $rawParameters = $row[0]->parameters ?? null;
 
@@ -372,6 +357,7 @@ class ResearchController extends Controller
          */
         $result = LabResearchResult::query()
             ->where('lab_research_id', $labResearch->id)
+            ->where('patient_id', $labResearch->patient_id)
             ->where('lab_parameter_id', $parameter)
             ->orderByDesc('id')
             ->firstOrFail();
@@ -462,6 +448,7 @@ class ResearchController extends Controller
                     'lab_research_id',
                     $labResearch->id
                 )
+                ->where('patient_id', $labResearch->patient_id)
                 ->where(
                     'lab_parameter_id',
                     $parameter

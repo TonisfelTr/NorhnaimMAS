@@ -8,6 +8,8 @@ use App\Models\MedicalEncounter;
 use App\Models\Patient;
 use App\Models\RegistryRecord;
 use App\Support\HospitalPatientAccess;
+use App\Services\RegisteredClinicalAccess;
+use App\Services\LegacyClinicalAction;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Carbon;
 use Illuminate\Http\Request;
@@ -31,26 +33,62 @@ class MedicalEncounterController extends Controller
         HospitalPatientAccess $access
     ): RedirectResponse {
         $this->authorizeForRecord($request, $patient, $registryRecord, $access, true);
+        return DB::transaction(function () use ($request,$patient,$registryRecord,$access): RedirectResponse {
+            $scope=LegacyClinicalAction::lock($request->user(),(int)$patient->id);
+            $record=RegistryRecord::query()->whereKey($registryRecord->id)->lockForUpdate()->firstOrFail();
+            $this->authorizeForRecord($request,$scope['patient'],$record,$access,true);
+            abort_unless($record->clinic_id!==null && (int)$record->clinic_id===(int)$scope['clinic']->id
+                && (int)$record->doctor_id===(int)$scope['doctor']->id,403);
+            $existing=MedicalEncounter::query()->where('registry_record_id',$record->id)->lockForUpdate()->first();
+            abort_if($existing && (int)$existing->created_by_user_id!==(int)$scope['user']->id,403);
+            return $this->saveAuthorized($request,$scope['patient'],$record);
+        });
+    }
 
+    /** The existing protocol writer is reused; registered access is checked under locks. */
+    public function saveRegistered(Request $request, int $clinic, int $patient, int $record, RegisteredClinicalAccess $access): RedirectResponse
+    {
+        try {
+            return DB::transaction(function () use ($request,$clinic,$patient,$record,$access): RedirectResponse {
+                $context = $access->context($request->user(),$clinic,true);
+                $profile = $access->patient($context,$patient,true);
+                $appointment = $access->record($context,$profile,$record,true);
+                $access->assertMedicalAction($context);
+                abort_unless($access->canEdit($appointment),409,'До начала приёма или без подтверждённого времени протокол недоступен.');
+                return $this->saveAuthorized($request,$profile,$appointment,$clinic);
+            },3);
+        } catch (ValidationException $e) {
+            if ($request->expectsJson()) throw $e;
+            // Do not flash medical text into a session or redirect via an arbitrary Referer.
+            return redirect()->route('registration.clinical.encounters.edit',compact('clinic','patient','record'))
+                ->withErrors($e->errors(),'encounter');
+        }
+    }
+
+    private function saveAuthorized(Request $request, Patient $patient, RegistryRecord $registryRecord, ?int $registeredClinic = null): RedirectResponse
+    {
         // A booking is not a performed consultation. Nothing (including a
         // no-show or clinical note) can be recorded before its scheduled start.
         // Enforce this on every POST; hiding the form in Blade is not security.
-        $scheduledRaw = $registryRecord->getRawOriginal('for_datetime');
-        abort_if(blank($scheduledRaw), 409, 'У записи нет даты и времени приёма. Исправьте запись в регистратуре.');
+        if ($registeredClinic === null) {
+            $scheduledRaw = $registryRecord->getRawOriginal('for_datetime');
+            abort_if(blank($scheduledRaw), 409, 'У записи нет даты и времени приёма. Исправьте запись в регистратуре.');
 
-        try {
-            // Registry timestamps are clinic/application-local (no UTC suffix).
-            $scheduledAt = Carbon::parse($scheduledRaw, config('app.timezone'));
-        } catch (\Throwable) {
-            abort(409, 'Некорректная дата приёма. Исправьте запись в регистратуре.');
+            try {
+                // Registry timestamps are clinic/application-local (no UTC suffix).
+                $scheduledAt = Carbon::parse($scheduledRaw, config('app.timezone'));
+            } catch (\Throwable) {
+                abort(409, 'Некорректная дата приёма. Исправьте запись в регистратуре.');
+            }
+
+            abort_if(
+                $scheduledAt->isFuture(),
+                409,
+                'До назначенного времени приёма (' . $scheduledAt->format('d.m.Y H:i') . ') '
+                . 'нельзя отмечать явку, результат консультации и заполнять протокол.'
+            );
+
         }
-
-        abort_if(
-            $scheduledAt->isFuture(),
-            409,
-            'До назначенного времени приёма (' . $scheduledAt->format('d.m.Y H:i') . ') '
-            . 'нельзя отмечать явку, результат консультации и заполнять протокол.'
-        );
 
         abort_unless(Schema::hasTable('medical_encounters'), 503, 'Выполните миграции журнала приёмов.');
 
@@ -188,6 +226,12 @@ class MedicalEncounterController extends Controller
             default => 'Статус записи сохранён. Протокол не создавался.',
         };
 
+        if ($registeredClinic !== null) {
+            return redirect()->route('registration.clinical.encounters.edit', [
+                'clinic'=>$registeredClinic, 'patient'=>$patient->getKey(), 'record'=>$registryRecord->getKey(),
+            ])->with('visit_notice',$notice);
+        }
+
         return redirect()->route('doctors.patients.medical_card', [
             'patient' => $patient->getKey(),
             'tab' => 'visits',
@@ -254,6 +298,7 @@ class MedicalEncounterController extends Controller
         abort_unless($user !== null, 403);
 
         abort_unless((int) $registryRecord->patient_id === (int) $patient->getKey(), 404);
+        abort_if(app(RegisteredClinicalAccess::class)->usesRegisteredWorkflow($registryRecord),403);
         if ($editing) {
             abort_if($registryRecord->trashed(), 409, 'Нельзя менять протокол удалённой записи.');
             abort_unless($access->canEdit($user, $patient), 403);

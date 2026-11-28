@@ -2772,12 +2772,7 @@ class AnalysesPanelController extends Controller
 
         abort_if($doctorId <= 0, 403);
 
-        if (!app()->hasDebugModeEnabled()) {
-            abort_unless(
-                (int)$research->doctor_id === $doctorId,
-                403
-            );
-        }
+        abort_unless((int) $research->doctor_id === $doctorId, 403);
     }
 
     /**
@@ -4401,10 +4396,7 @@ class AnalysesPanelController extends Controller
         /*
          * Клиника врача.
          */
-        $clinic = $doctor
-        && method_exists($doctor, 'clinic')
-            ? $doctor->clinic()->first()
-            : null;
+        $clinic = app(\App\Support\LegacyMedicalRecordAccess::class)->historicalLabClinic($labResearch);
 
         /*
          * ФИО пациента.

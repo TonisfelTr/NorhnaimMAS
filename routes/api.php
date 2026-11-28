@@ -5,7 +5,7 @@ use App\Http\Controllers\Doctors\APIController;
 use App\Http\Controllers\OpenStreetMapOrganizationController;
 use App\Http\Controllers\TestsController;
 use Illuminate\Support\Facades\Route;
-use Spatie\Permission\Middleware\RoleMiddleware;
+use App\Http\Middleware\AdminOrRoleMiddleware as RoleMiddleware;
 
 Route::get('/medicines/{id}', [AjaxController::class, 'medicineList']);
 Route::get('/doctors', [AjaxController::class, 'getDoctors'])->name('api-get-doctors');
@@ -51,7 +51,7 @@ Route::get(
         'throttle:20,1',
     ]);
 
-Route::prefix('/doctors')->group(function () {
+Route::prefix('/doctors')->middleware(['auth', RoleMiddleware::class . ':doctors'])->group(function () {
     Route::get('/search-patients', [AjaxController::class, 'searchPatient'])
         ->name('api.patients.search');
 
@@ -83,7 +83,7 @@ Route::prefix('/doctors')->group(function () {
         ['get', 'post'],
         '/prescription-autofill',
         [APIController::class, 'prescriptionAutofill']
-    )->name('api.autofill.prescription');
+    )->middleware('throttle:3,1,legacy-prescription-ai-')->name('api.autofill.prescription');
 });
 
 Route::middleware('doctor.lock')->group(function () {

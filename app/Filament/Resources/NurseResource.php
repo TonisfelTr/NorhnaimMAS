@@ -4,15 +4,17 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\NurseResource\Pages;
 use App\Models\Nurse;
-use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
+use App\Filament\Support\PlatformReadOnlyResource;
 use Filament\Tables;
 use Filament\Tables\Table;
-use Illuminate\Database\Eloquent\Builder;
 
 class NurseResource extends Resource
 {
+    use PlatformReadOnlyResource;
+
+    protected static bool $isGloballySearchable = false;
     protected static ?string $model = Nurse::class;
 
     protected static ?string $navigationIcon = 'heroicon-o-heart';
@@ -27,43 +29,7 @@ class NurseResource extends Resource
 
     public static function form(Form $form): Form
     {
-        return $form
-            ->schema([
-                Forms\Components\Section::make('Личные данные')
-                    ->schema([
-                        Forms\Components\TextInput::make('surname')
-                            ->label('Фамилия')
-                            ->required()
-                            ->maxLength(50),
-                        Forms\Components\TextInput::make('name')
-                            ->label('Имя')
-                            ->required()
-                            ->maxLength(50),
-                        Forms\Components\TextInput::make('patronym')
-                            ->label('Отчество')
-                            ->maxLength(50),
-                    ])->columns(3),
-
-                Forms\Components\Section::make('Профессиональная информация')
-                    ->schema([
-                        Forms\Components\Select::make('clinic_id')
-                            ->label('Клиника')
-                            ->relationship('clinic', 'name')
-                            ->searchable()
-                            ->required(),
-                        Forms\Components\Select::make('user_id')
-                            ->label('Пользователь')
-                            ->relationship('user', 'email', modifyQueryUsing: fn (Builder $query) => $query
-                                ->whereDoesntHave('nurse'))
-                            ->optionsLimit(5)
-                            ->searchable()
-                            ->required(),
-                        Forms\Components\TextInput::make('profession')
-                            ->label('Профессия')
-                            ->required()
-                            ->maxLength(100),
-                    ])->columns(3),
-            ]);
+        return $form->schema([]);
     }
 
     public static function table(Table $table): Table
@@ -86,7 +52,7 @@ class NurseResource extends Resource
                     ->label('Клиника')
                     ->sortable()
                     ->searchable(),
-                Tables\Columns\TextColumn::make('user.name')
+                Tables\Columns\TextColumn::make('user.login')
                     ->label('Пользователь')
                     ->sortable()
                     ->searchable(),
@@ -102,14 +68,9 @@ class NurseResource extends Resource
             ->filters([
                 // возможные фильтры
             ])
-            ->actions([
-                Tables\Actions\EditAction::make(),
-            ])
-            ->bulkActions([
-                Tables\Actions\BulkActionGroup::make([
-                    Tables\Actions\DeleteBulkAction::make(),
-                ]),
-            ]);
+            ->actions([])
+            ->bulkActions([])
+            ->recordUrl(null);
     }
 
     public static function getPages(): array

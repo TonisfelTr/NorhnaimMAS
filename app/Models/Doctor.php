@@ -6,7 +6,9 @@ use App\Traits\FullnameConverter;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Spatie\MediaLibrary\HasMedia;
 use Spatie\MediaLibrary\InteractsWithMedia;
 
@@ -36,9 +38,81 @@ class Doctor extends Model implements HasMedia
         });
     }
 
+    /** Exclude public doctors whose legacy booking workflow is not enabled. */
+    public function scopeLegacyDirectory($query)
+    {
+        return $query->whereNotExists(function ($sub): void {
+            $sub->selectRaw('1')->from('registration_requests as rr')
+                ->whereColumn('rr.user_id', 'doctors.user_id')->whereIn('rr.request_type',['doctor','private_doctor']);
+        });
+    }
+
+    /**
+     * Legacy relation through doctors.clinic_id.
+     * Keep it during the compatibility period. New code uses clinics() or clinicLinks().
+     */
     public function clinic(): BelongsTo
     {
         return $this->belongsTo(Clinic::class);
+    }
+
+    /**
+     * All clinic relationships, including ended relationships.
+     */
+    public function clinics(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            Clinic::class,
+            'clinic_doctors',
+            'doctor_id',
+            'clinic_id'
+        )
+            ->using(ClinicDoctor::class)
+            ->withPivot([
+                'id',
+                'status',
+                'is_primary',
+                'position_title',
+                'employment_type',
+                'ready_for_telemedicine',
+                'started_at',
+                'ended_at',
+                'created_by_user_id',
+                'accepted_at',
+                'source',
+            ])
+            ->withTimestamps();
+    }
+
+    /**
+     * Clinics where the doctor currently has an active relationship.
+     */
+    public function activeClinics(): BelongsToMany
+    {
+        return $this->clinics()
+            ->wherePivot('status', ClinicDoctor::STATUS_ACTIVE);
+    }
+
+    /**
+     * Full relationship records. Use this when status, employment dates,
+     * position or clinic-specific telemedicine settings are needed.
+     */
+    public function clinicLinks(): HasMany
+    {
+        return $this->hasMany(ClinicDoctor::class, 'doctor_id');
+    }
+
+    public function activeClinicLinks(): HasMany
+    {
+        return $this->clinicLinks()
+            ->where('status', ClinicDoctor::STATUS_ACTIVE);
+    }
+
+    public function primaryClinicLink(): HasOne
+    {
+        return $this->hasOne(ClinicDoctor::class, 'doctor_id')
+            ->where('status', ClinicDoctor::STATUS_ACTIVE)
+            ->where('is_primary', true);
     }
 
     public function user(): BelongsTo

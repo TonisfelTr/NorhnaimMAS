@@ -51,10 +51,12 @@ class TelemedicineJournalService
     public function journalAppointments($user, Patient $patient): \Illuminate\Database\Eloquent\Builder
     {
         $policy = app(\App\Support\TelemedicineJournalAccess::class);
-        if ($policy->canManage($user, $patient)) {
-            return $policy->manageableAppointments($user, $patient);
-        }
-        return $this->audit->visibleAppointments($user, $patient, $this->access);
+        $query=$policy->canManage($user,$patient)
+            ? $policy->manageableAppointments($user,$patient)
+            : $this->audit->visibleAppointments($user,$patient,$this->access);
+        // Preserve the private-practice boundary and reject revoked clinic links
+        // even when the historical audit reader is used.
+        return $policy->restrictJournalRead($user, PrivatePracticeBooking::excludePilotRecords($query));
     }
 
     public function authorize($user, Patient $patient): void

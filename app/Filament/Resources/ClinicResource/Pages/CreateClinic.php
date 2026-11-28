@@ -4,117 +4,25 @@ namespace App\Filament\Resources\ClinicResource\Pages;
 
 use App\Filament\Resources\ClinicResource;
 use Filament\Resources\Pages\CreateRecord;
+use Illuminate\Database\Eloquent\Model;
 
 class CreateClinic extends CreateRecord
 {
     protected static string $resource = ClinicResource::class;
 
-    protected function mutateFormDataBeforeCreate(array $data): array
+    // Re-check authorization on every subsequent Livewire request.
+    public function hydrate(): void
     {
-        return $this->normalizeClinicData($data);
+        $this->authorizeAccess();
     }
 
-    protected function getRedirectUrl(): string
+    protected function authorizeAccess(): void
     {
-        return static::getResource()::getUrl('index');
+        abort(403);
     }
 
-    private function normalizeClinicData(array $data): array
+    protected function handleRecordCreation(array $data): Model
     {
-        $data['name'] = trim((string) ($data['name'] ?? ''));
-        $data['address'] = trim((string) ($data['address'] ?? ''));
-        $data['city'] = $this->nullableText($data['city'] ?? null);
-        $data['description'] = $this->nullableText(
-            $data['description'] ?? null
-        );
-
-        $data['clinic_type'] = in_array(
-            $data['clinic_type'] ?? null,
-            ['outpatient', 'inpatient'],
-            true
-        )
-            ? $data['clinic_type']
-            : 'outpatient';
-
-        $data['phones'] = $this->normalizePhones(
-            $data['phones'] ?? []
-        );
-
-        if ($data['clinic_type'] === 'outpatient') {
-            $data['services'] = array_values(
-                array_intersect(
-                    (array) ($data['services'] ?? []),
-                    [
-                        'in_person',
-                        'telemedicine',
-                    ]
-                )
-            );
-
-            $data['parent_clinic_id'] = null;
-        } else {
-            $data['inpatient_mode'] = in_array(
-                $data['inpatient_mode'] ?? null,
-                [
-                    'round_the_clock',
-                    'day',
-                    'night',
-                ],
-                true
-            )
-                ? $data['inpatient_mode']
-                : 'round_the_clock';
-        }
-
-        return $data;
-    }
-
-    private function normalizePhones(mixed $phones): array
-    {
-        if (is_string($phones)) {
-            $phones = json_decode(
-                $phones,
-                true
-            ) ?: [];
-        }
-
-        if (!is_array($phones)) {
-            return [];
-        }
-
-        return collect($phones)
-            ->map(
-                static fn ($row): array => [
-                    'label' => trim(
-                        (string) (
-                            $row['label']
-                            ?? ''
-                        )
-                    ),
-                    'phone' => trim(
-                        (string) (
-                            $row['phone']
-                            ?? ''
-                        )
-                    ),
-                ]
-            )
-            ->filter(
-                static fn (array $row): bool =>
-                    $row['phone'] !== ''
-            )
-            ->values()
-            ->all();
-    }
-
-    private function nullableText(mixed $value): ?string
-    {
-        $value = trim(
-            (string) ($value ?? '')
-        );
-
-        return $value !== ''
-            ? $value
-            : null;
+        abort(403);
     }
 }

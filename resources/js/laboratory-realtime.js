@@ -5,7 +5,9 @@ import Pusher from 'pusher-js';
 const root = document.getElementById('lab-realtime');
 
 if (root) {
-    const clinicId = Number(root.dataset.clinicId || 0);
+    const clinicId = root.dataset.clinicId || '';
+    const userId = root.dataset.userId || '';
+    const channelName = `laboratory.clinic.${clinicId}.user.${userId}`;
     const token = root.dataset.csrfToken || '';
     const authUrl = root.dataset.channelAuthUrl || '';
     const fragmentUrl = root.dataset.fragmentUrl || '';
@@ -18,15 +20,28 @@ if (root) {
     let needsRefresh = false;
     let refreshTimer = null;
     let refreshAfterHidden = false;
+    let accessRevoked = false;
+    let echo = null;
 
     function showConnection(message, style = 'secondary') {
-        if (!status) return;
+        if (!status || (accessRevoked && style !== 'danger')) return;
         status.textContent = message;
         status.className = `badge rounded-pill text-bg-${style}`;
     }
 
+    function revokeAccess() {
+        accessRevoked = true;
+        needsRefresh = false;
+        refreshAfterHidden = false;
+        clearTimeout(refreshTimer);
+        echo?.disconnect();
+        list?.replaceChildren();
+        notice?.classList.add('d-none');
+        showConnection('Войдите повторно', 'danger');
+    }
+
     async function refreshList() {
-        if (!fragmentUrl || !list) return;
+        if (accessRevoked || !fragmentUrl || !list) return;
         if (inFlight) {
             needsRefresh = true;
             return;
@@ -52,12 +67,13 @@ if (root) {
                     'X-Requested-With': 'XMLHttpRequest',
                 },
             });
-            if (response.status === 401 || response.status === 403 || response.redirected) {
-                showConnection('Войдите повторно', 'danger');
+            if ([401, 403, 419].includes(response.status) || response.redirected) {
+                revokeAccess();
                 return;
             }
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const html = await response.text();
+            if (accessRevoked) return;
             // All HTML comes from the authenticated Laravel Blade fragment.
             list.innerHTML = html;
             list.setAttribute('data-last-update', new Date().toISOString());
@@ -74,6 +90,7 @@ if (root) {
     }
 
     function queueRefresh() {
+        if (accessRevoked) return;
         clearTimeout(refreshTimer);
         refreshTimer = setTimeout(refreshList, 250);
     }
@@ -85,18 +102,18 @@ if (root) {
         }
     });
 
-    const key = import.meta.env.VITE_REVERB_APP_KEY;
+    const key = root.dataset.reverbKey || import.meta.env.VITE_REVERB_APP_KEY || '';
     const host = import.meta.env.VITE_REVERB_HOST || window.location.hostname;
     const scheme = import.meta.env.VITE_REVERB_SCHEME || window.location.protocol.replace(':', '');
     const useTls = scheme === 'https';
     const port = Number(import.meta.env.VITE_REVERB_PORT || (useTls ? 443 : 8081));
 
-    if (!clinicId || !key || !Number.isInteger(port) || port < 1 || port > 65535 || !token || !authUrl) {
+    if (!/^[1-9]\d*$/.test(clinicId) || !/^[1-9]\d*$/.test(userId) || !key || !Number.isInteger(port) || port < 1 || port > 65535 || !token || !authUrl) {
         showConnection('WebSocket не настроен', 'warning');
     } else {
         // Browser keys are public identifiers. The Reverb secret remains server-side.
         window.Pusher = Pusher;
-        const echo = new Echo({
+        echo = new Echo({
             broadcaster: 'reverb',
             key,
             wsHost: host,
@@ -123,8 +140,9 @@ if (root) {
             },
         });
 
-        echo.private(`laboratory.clinic.${clinicId}`)
+        echo.private(channelName)
             .listen('.laboratory.research.changed', (event) => {
+                if (accessRevoked) return;
                 if (event?.change === 'created' && notice) {
                     const current = new URLSearchParams(window.location.search);
                     if ((current.get('q') || '') !== '' || (current.get('status') || '') !== '' || Number(current.get('page') || 1) > 1) {
@@ -136,10 +154,7 @@ if (root) {
 
         const socket = echo.connector?.pusher?.connection;
         socket?.bind('connected', () => {
-            showConnection('В реальном времени', 'success');
-            // Reconcile events missed between initial render and WS connection,
-            // or while the client was temporarily disconnected.
-            queueRefresh();
+            showConnection('Проверка доступа…', 'secondary');
         });
         for (const state of ['disconnected', 'unavailable', 'failed']) {
             socket?.bind(state, () => showConnection('Нет соединения · обновить вручную', 'warning'));
@@ -149,7 +164,18 @@ if (root) {
             console.warn('[Norhnaim Laboratory] WebSocket connection issue', error);
             showConnection('Ошибка WebSocket', 'warning');
         });
-        echo.connector?.pusher?.channel(`private-laboratory.clinic.${clinicId}`)?.bind('pusher:subscription_error', () => {
+        const subscription = echo.connector?.pusher?.channel(`private-${channelName}`);
+        subscription?.bind('pusher:subscription_succeeded', () => {
+            if (accessRevoked) return;
+            showConnection('В реальном времени', 'success');
+            // Reconcile changes after authorization succeeds, including reconnects.
+            queueRefresh();
+        });
+        subscription?.bind('pusher:subscription_error', (error) => {
+            if ([401, 403, 419].includes(Number(error?.status))) {
+                revokeAccess();
+                return;
+            }
             showConnection('Нет доступа к каналу', 'danger');
         });
 

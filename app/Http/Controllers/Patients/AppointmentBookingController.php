@@ -192,6 +192,7 @@ class AppointmentBookingController extends Controller
                     ->where('parent_clinics.clinic_type', Clinic::TYPE_OUTPATIENT)
                     ->whereNull('parent_clinics.deleted_at');
             })
+            ->where('clinics.id', '>', 0)
             ->where('clinics.clinic_type', Clinic::TYPE_OUTPATIENT)
             ->whereNull('clinics.deleted_at')
             ->where(function ($query) use ($like): void {
@@ -637,6 +638,10 @@ class AppointmentBookingController extends Controller
                 ->lockForUpdate()
                 ->findOrFail((int) $patient->id);
 
+            // The patient row is already locked. Never let a stale booking form
+            // silently reactivate a revoked clinic attachment.
+            $this->assertClinicAttachmentNotRevoked($lockedPatient, $clinic, true);
+
             if (PatientCareScope::isCurrentlyInpatient((int) $lockedPatient->id)) {
                 throw ValidationException::withMessages([
                     'appointment_datetime' => 'Пациент сейчас находится в стационаре. Амбулаторная запись недоступна.',
@@ -743,7 +748,28 @@ class AppointmentBookingController extends Controller
             ]);
         }
 
+        $this->assertClinicAttachmentNotRevoked($patient, $clinic);
+
         return [$patient, $clinic];
+    }
+
+    private function assertClinicAttachmentNotRevoked(Patient $patient, Clinic $clinic, bool $lock = false): void
+    {
+        $query = PatientClinic::query()
+            ->where('patient_id', (int) $patient->id)
+            ->where('clinic_id', (int) $clinic->id);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+        $membership = $query->first(['is_active']);
+
+        // An absent attachment is still permitted for a first self-booking.
+        // A revoked attachment requires a separate, explicit reattachment workflow.
+        if ($membership !== null && !$membership->is_active) {
+            throw ValidationException::withMessages([
+                'clinic_id' => 'Прикрепление к этой клинике прекращено. Для новой записи необходимо восстановить прикрепление.',
+            ]);
+        }
     }
 
     private function doctorOptions(Clinic $clinic, ?int $assignedDoctorId = null): array
@@ -985,7 +1011,7 @@ class AppointmentBookingController extends Controller
                             $clinicNames->get((int) $record->clinic_id)
                             ?: 'Клиника #' . $record->clinic_id
                         )
-                        : 'Клиника не указана',
+                        : ($record->clinic_id !== null && (int)$record->clinic_id === 0 ? 'Частная практика' : 'Клиника не указана'),
                     'format' => $record->appointment_format === 'telemedicine'
                         ? 'Телемедицина'
                         : 'Очный приём',

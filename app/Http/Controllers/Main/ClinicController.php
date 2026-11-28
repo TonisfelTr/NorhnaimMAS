@@ -14,12 +14,12 @@ class ClinicController extends Controller
     public function list(string $city_name = null) {
         if (is_null($city_name)) {
             $clinics = Clinic::whereNot('id', 0)->paginate(12, ['*'], 'clinics_page');
-            $doctors = Doctor::paginate(12, ['*'], 'doctors_page');
+            $doctors = Doctor::query()->legacyDirectory()->paginate(12, ['*'], 'doctors_page');
         } else {
             $clinics = Clinic::whereNot('id', 0)
                              ->where('city', $city_name)
                              ->paginate(12, ['*'], 'clinics_page');
-            $doctors = Doctor::where('city', $city_name)->paginate(12, ['*'], 'doctors_page');
+            $doctors = Doctor::query()->legacyDirectory()->where('city', $city_name)->paginate(12, ['*'], 'doctors_page');
         }
 
         return view('main.clinics', compact('clinics', 'doctors'));

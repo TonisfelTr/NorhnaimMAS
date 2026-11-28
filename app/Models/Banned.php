@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -19,6 +20,22 @@ class Banned extends Model
         'from' => 'datetime',
         'to' => 'datetime',
     ];
+
+    /** Only bans in force at this instant; SoftDeletes still excludes revoked rows. */
+    public function scopeActive(Builder $query): Builder
+    {
+        $now = Carbon::now(config('app.timezone'))->toDateTimeString();
+
+        return $query->where('from', '<=', $now)
+            ->where(static function (Builder $period) use ($now): void {
+                $period->whereNull('to')->orWhere('to', '>=', $now);
+            });
+    }
+
+    public static function isActiveFor(int|string|null $userId): bool
+    {
+        return $userId !== null && static::query()->active()->where('user_id', $userId)->exists();
+    }
 
     public function admin(): BelongsTo
     {
@@ -42,6 +59,6 @@ class Banned extends Model
 
     public function getToFormattedAttribute(): string
     {
-        return $this->to->format('d.m.Y H:i:s');
+        return $this->to?->format('d.m.Y H:i:s') ?? 'Бессрочно';
     }
 }

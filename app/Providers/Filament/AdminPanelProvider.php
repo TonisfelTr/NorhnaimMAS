@@ -3,7 +3,7 @@
 namespace App\Providers\Filament;
 
 use App\Http\Middleware\AdminpanelMiddleware;
-use Filament\Http\Middleware\Authenticate;
+use App\Http\Middleware\AuthenticateAdminPanel;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
@@ -53,10 +53,10 @@ class AdminPanelProvider extends PanelProvider
                 SubstituteBindings::class,
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
-                AdminpanelMiddleware::class
             ])
             ->authMiddleware([
-                Authenticate::class,
-            ]);
+                AuthenticateAdminPanel::class,
+                AdminpanelMiddleware::class,
+            ], isPersistent: true);
     }
 }

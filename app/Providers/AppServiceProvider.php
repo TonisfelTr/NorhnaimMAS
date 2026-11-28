@@ -18,7 +18,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(
+            \Laravel\Reverb\Protocols\Pusher\Contracts\ChannelManager::class,
+            \App\Reverb\GuardedChannelManager::class
+        );
     }
 
     /**
@@ -26,14 +29,51 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Only the long-running Reverb process needs a timer. Delivery itself
+        // is checked synchronously, so the timer is not the security boundary.
+        \Illuminate\Support\Facades\Event::listen(
+            \Illuminate\Console\Events\CommandStarting::class,
+            static function ($event): void {
+                if ($event->command !== 'reverb:start') return;
+                \React\EventLoop\Loop::get()->addPeriodicTimer(5, static function (): void {
+                    try {
+                        app(\Laravel\Reverb\Protocols\Pusher\Contracts\ChannelManager::class)->sweep();
+                    } catch (\Throwable $e) {
+                        report($e);
+                    }
+                });
+            }
+        );
+
+        // Dusk's dev-only provider may still register routes in local/staging,
+        // or a route cache may have been built under a different environment.
+        // Authorize the matched route before any controller or route middleware runs.
+        \Illuminate\Support\Facades\Event::listen(
+            \Illuminate\Routing\Events\RouteMatched::class,
+            static function (\Illuminate\Routing\Events\RouteMatched $event): void {
+                $route = $event->route;
+                if ($route->named('dusk.*') || str_starts_with(
+                    $route->getActionName(), 'Laravel\\Dusk\\Http\\Controllers\\'
+                )) {
+                    abort_unless(\App\Support\DevelopmentAuthAccess::duskEnabled(), 404);
+                }
+            }
+        );
+
+        // Platform administrators bypass Laravel Gate policies and abilities.
+        \Illuminate\Support\Facades\Gate::before(static function ($user, string $ability): ?bool {
+            return $user instanceof \App\Models\User && $user->hasRole('admins')
+                ? true
+                : null;
+        });
+
         // Private patient-only channel; a user may NEVER subscribe to another patient's counter.
         if (config('broadcasting.connections.reverb.key')) {
             \Illuminate\Support\Facades\Broadcast::connection('reverb')->channel(
                 'patient.notifications.{userId}',
                 static function ($user, $userId): bool {
                     return $user instanceof \App\Models\User
-                        && $user->hasRole('patients')
-                        && (string) $user->getAuthIdentifier() === (string) $userId;
+                        && \App\Support\RealtimeChannelAccess::patient($user, $userId);
                 },
                 ['guards' => ['web']]
             );

@@ -106,7 +106,7 @@
     </div>
     <span class="doctor-mobile-navbar__mode">
         @if(session(\App\Http\Controllers\Doctors\HospitalImpersonationController::SESSION_KEY)
-            || auth()->user()?->doctor?->clinic?->clinic_type === \App\Models\Clinic::TYPE_INPATIENT)
+            || ($settingsClinicType ?? auth()->user()?->doctor?->clinic?->clinic_type) === \App\Models\Clinic::TYPE_INPATIENT)
             Стационар (настройка)
         @else
             Амбулатория
@@ -120,7 +120,9 @@
        @if(session(\App\Http\Controllers\Doctors\HospitalImpersonationController::SESSION_KEY)) inert aria-disabled="true" @endif
        aria-label="Основная навигация панели врача">
     <div class="doctor-sidebar__top">
-        <a class="doctor-sidebar__brand" href="{{ route('doctors.main') }}" title="На главную страницу панели врача">
+        <a class="doctor-sidebar__brand"
+           href="{{ ($showDoctorWorkspaceLinks ?? true) ? route('doctors.main') : route('main.index') }}"
+           title="{{ ($showDoctorWorkspaceLinks ?? true) ? 'На главную страницу панели врача' : 'На главную страницу' }}">
             <span class="doctor-sidebar__brand-icon"><i class="bi bi-heart-pulse-fill" aria-hidden="true"></i></span>
             <span class="doctor-sidebar__brand-copy">
                 <strong>Норхнейм</strong>
@@ -144,6 +146,7 @@
     </div>
 
     <div class="doctor-sidebar__scroll">
+        @if($showDoctorWorkspaceLinks ?? true)
         <div class="doctor-sidebar__group">
             <div class="doctor-sidebar__heading"><span>Рабочее пространство</span></div>
             <nav aria-label="Основные разделы">
@@ -168,16 +171,18 @@
                             <span class="doctor-sidebar__link-active-dot" aria-hidden="true"></span>
                         </a>
                     </li>
-                    <li>
-                        <a href="{{ route('doctors.patient-profile-change-requests.index') }}"
-                           class="doctor-sidebar__link {{ request()->routeIs('doctors.patient-profile-change-requests.*') ? 'is-active' : '' }}"
-                           title="Запросы пациентов" aria-label="Запросы пациентов"
-                           @if(request()->routeIs('doctors.patient-profile-change-requests.*')) aria-current="page" @endif>
-                            <span class="doctor-sidebar__link-icon"><i class="bi bi-person-lines-fill" aria-hidden="true"></i></span>
-                            <span class="doctor-sidebar__link-text">Запросы пациентов</span>
-                            <span class="doctor-sidebar__link-active-dot" aria-hidden="true"></span>
-                        </a>
-                    </li>
+                    @if(config('patient_identity_review.enabled') === true && app(\App\Services\PatientIdentityReviewAccess::class)->canOpenPortal(auth()->user()))
+                        <li>
+                            <a href="{{ route('registration.identity-review.index') }}"
+                               class="doctor-sidebar__link {{ request()->routeIs('registration.identity-review.*') ? 'is-active' : '' }}"
+                               title="Запросы пациентов" aria-label="Запросы пациентов"
+                               @if(request()->routeIs('registration.identity-review.*')) aria-current="page" @endif>
+                                <span class="doctor-sidebar__link-icon"><i class="bi bi-person-lines-fill" aria-hidden="true"></i></span>
+                                <span class="doctor-sidebar__link-text">Запросы пациентов</span>
+                                <span class="doctor-sidebar__link-active-dot" aria-hidden="true"></span>
+                            </a>
+                        </li>
+                    @endif
                     
                     @if(auth()->user()?->hasRole('doctors'))
                         @php
@@ -225,7 +230,7 @@
                         </a>
                     </li>
                     @if(session(\App\Http\Controllers\Doctors\HospitalImpersonationController::SESSION_KEY)
-            || auth()->user()?->doctor?->clinic?->clinic_type === \App\Models\Clinic::TYPE_INPATIENT)
+            || ($settingsClinicType ?? auth()->user()?->doctor?->clinic?->clinic_type) === \App\Models\Clinic::TYPE_INPATIENT)
                         <li>
                             <a href="{{ route('doctors.inpatient.discharges.index') }}"
                                class="doctor-sidebar__link {{ request()->routeIs('doctors.inpatient.*') ? 'is-active' : '' }}"
@@ -253,7 +258,7 @@
         </div>
 
         @if(!session(\App\Http\Controllers\Doctors\HospitalImpersonationController::SESSION_KEY)
-            && auth()->user()?->doctor?->clinic?->clinic_type !== \App\Models\Clinic::TYPE_INPATIENT)
+            && ($settingsClinicType ?? auth()->user()?->doctor?->clinic?->clinic_type) !== \App\Models\Clinic::TYPE_INPATIENT)
         <div class="doctor-sidebar__group">
             <div class="doctor-sidebar__heading"><span>Справочники</span></div>
             <nav aria-label="Справочники">
@@ -273,13 +278,15 @@
         </div>
         @endif
 
-        @if(\App\Http\Middleware\ClinicSettingsAccessMiddleware::allows(auth()->user()))
+        @endif
+
+        @if($generalSettingsClinicId = $generalSettingsClinicId ?? request()->attributes->get('clinic_settings_id') ?? app(\App\Services\ClinicSettingsEntry::class)->clinicId(auth()->user()))
         <div class="doctor-sidebar__group">
             <div class="doctor-sidebar__heading"><span>Управление</span></div>
             <nav aria-label="Управление и настройки">
                 <ul class="doctor-sidebar__nav">
                     <li>
-                        <a href="{{ route('doctors.settings.index') }}"
+                        <a href="{{ route('doctors.settings.index', ['clinic_id' => $generalSettingsClinicId]) }}"
                            class="doctor-sidebar__link {{ request()->routeIs('doctors.settings.*') ? 'is-active' : '' }}"
                            title="Настройки" aria-label="Настройки"
                            @if(request()->routeIs('doctors.settings.*')) aria-current="page" @endif>
@@ -301,7 +308,7 @@
                 <small>Режим клиники</small>
                 <strong>
                     @if(session(\App\Http\Controllers\Doctors\HospitalImpersonationController::SESSION_KEY)
-            || auth()->user()?->doctor?->clinic?->clinic_type === \App\Models\Clinic::TYPE_INPATIENT)
+            || ($settingsClinicType ?? auth()->user()?->doctor?->clinic?->clinic_type) === \App\Models\Clinic::TYPE_INPATIENT)
                         Стационар (настройка)
                     @else
                         Амбулатория
@@ -330,12 +337,16 @@
                         На сайт
                     </a>
                 </li>
+                @if($showDoctorWorkspaceLinks ?? true)
                 <li>
                     <a class="dropdown-item" href="{{ route('doctors.profile.index') }}">
                         <i class="bi bi-person-badge" aria-hidden="true"></i>
                         Личный кабинет
                     </a>
                 </li>
+                @elseif(request()->attributes->get('registration_settings_only'))
+                <li><a class="dropdown-item" href="{{ route('registration.status') }}">Статус регистрации</a></li>
+                @endif
                 <li><hr class="dropdown-divider"></li>
                 <li>
                     <a class="dropdown-item doctor-sidebar__logout" href="{{ route('actions.logout') }}">

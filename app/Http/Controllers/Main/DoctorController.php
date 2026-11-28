@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Http;
 class DoctorController extends Controller
 {
     public function index(int $doctor_id) {
-        $doctor = Doctor::findOrFail($doctor_id);
+        $doctor = Doctor::query()->legacyDirectory()->findOrFail($doctor_id);
         $dpTable = $doctor->priceList();
 
         $address = $doctor->address_job;
@@ -46,7 +46,7 @@ class DoctorController extends Controller
     }
 
     public function feedback(Request $request, int $doctor_id) {
-        if (Doctor::findOrFail($doctor_id)->hasFeedback()) {
+        if (Doctor::query()->legacyDirectory()->findOrFail($doctor_id)->hasFeedback()) {
             return redirect()->back()->withErrors('Нельзя оставить больше одного отзыва для клиник.');
         }
 

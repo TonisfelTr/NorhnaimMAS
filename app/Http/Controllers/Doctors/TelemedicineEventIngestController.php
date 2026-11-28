@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Doctors;
 use App\Http\Controllers\Controller;
 use App\Models\RegistryRecord;
 use App\Services\MedicalVisitAuditService;
+use App\Services\PrivateTelemedicineSessions;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -98,6 +99,14 @@ class TelemedicineEventIngestController extends Controller
 
         try {
             return DB::transaction(function () use ($data, $record, $audit, $occurredAt): JsonResponse {
+                // Private rooms are pre-bound by the authenticated private session service.
+                // Re-read under a record lock so a concurrent cancellation/reassignment cannot misattribute an event.
+                if (PrivateTelemedicineSessions::requiresPrivateGate($record,$data['room_id'])) {
+                    $record = RegistryRecord::query()->whereKey($record->id)->lockForUpdate()->first();
+                    if (!$record || !app(PrivateTelemedicineSessions::class)->eventAllowed($record,$data['room_id'])) {
+                        return response()->json(['error'=>'Private session unavailable'],403)->header('Cache-Control','no-store');
+                    }
+                }
                 $existingEvent = DB::table('medical_visit_events')
                     ->where('event_uid', $data['event_id'])->first(['registry_record_id', 'event_type', 'room_id']);
                 if ($existingEvent) {

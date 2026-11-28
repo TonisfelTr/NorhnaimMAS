@@ -78,6 +78,12 @@
                         </a>
 
                         <ul class="dropdown-menu dropdown-menu-end nh-navbar__dropdown">
+                            @if(\App\Models\RegistrationRequest::query()->where('user_id', auth()->id())->exists())
+                                <li><a class="dropdown-item" href="{{ route('registration.status') }}">Статус регистрации</a></li>
+                            @endif
+                            @hasanyrole('admins|clinic_admin')
+                                <li><a class="dropdown-item" href="{{ route('registration.review.index') }}">Заявки сотрудников и врачей</a></li>
+                            @endhasanyrole
                             @can('adminpanel_see')
                                 <li>
                                     <a class="dropdown-item" href="{{ route('filament.admin.pages.dashboard') }}">
@@ -87,14 +93,17 @@
                                 </li>
                                 <li><hr class="dropdown-divider"></li>
                             @endcan
-                            @hasanyrole('doctors|clinic_admin')
+                            @role('doctors')
                             <li>
                                 <a class="dropdown-item" href="{{ route('doctors.main') }}">
                                     <i class="bi bi-hospital"></i>
                                     <span>Панель доктора</span>
                                 </a>
                             </li>
-                            @endhasanyrole
+                            @endrole
+                            @if($generalSettingsClinicId = app(\App\Services\ClinicSettingsEntry::class)->clinicId(auth()->user()))
+                                <li><a class="dropdown-item" href="{{ route('doctors.settings.index', ['clinic_id' => $generalSettingsClinicId]) }}">Настройки клиники</a></li>
+                            @endif
                             @role('patients')
                             <li>
                                 <a class="dropdown-item" href="{{ route('patients.dashboard') }}">

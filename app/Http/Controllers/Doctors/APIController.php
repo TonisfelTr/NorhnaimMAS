@@ -12,6 +12,7 @@ use App\Models\PatientCondition;
 use App\Models\Test;
 use App\Models\TestSession;
 use App\Services\PrescriptionAiSelectionService;
+use App\Support\LegacyMedicationContextAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -46,20 +47,20 @@ class APIController extends Controller
         PrescriptionAiSelectionService $service
     ): JsonResponse {
         $validated = $request->validate([
-            'patient_id' => ['nullable', 'integer'],
+            'patient_id' => ['nullable', 'integer', 'min:1'],
             'diagnosis_code' => ['nullable', 'string', 'max:32'],
             'birth_at' => ['nullable', 'date'],
             'indication_source' => ['nullable', 'in:russia,fda'],
         ]);
 
-        if (Cache::has("prescription-" . $request->indication_source . session()->getId())) {
-            return response()->json(Cache::get("prescription-" . $request->indication_source . session()->getId()));
+        $access = app(LegacyMedicationContextAccess::class);
+        if (!empty($validated['patient_id'])) {
+            $access->patient($request->user(), (int) $validated['patient_id']);
+        } else {
+            $access->doctor($request->user());
         }
-
-        $result = $service->process($validated);
-
-        Cache::put("prescription-" . $request->indication_source . session()->getId(), $result, 60);
-
-        return response()->json($result);
+        // Do not reuse clinical suggestions from another patient/diagnosis in the same session.
+        // The patient-context internals remain a separate audit; no new access is granted here.
+        return response()->json($service->process($validated));
     }
 }

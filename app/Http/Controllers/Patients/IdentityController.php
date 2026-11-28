@@ -12,7 +12,7 @@ class IdentityController extends Controller
 {
     public function index(Request $request): RedirectResponse
     {
-        abort_unless($request->user()?->hasRole('patients'), 403);
+        abort_unless(PatientLinkingService::canUseIdentity($request->user()), 403);
 
         return redirect()->route('patients.profile.index', ['tab' => 'identity']);
     }
@@ -27,7 +27,7 @@ class IdentityController extends Controller
             ->route('patients.profile.index', ['tab' => 'identity'])
             ->with(
                 'success',
-                'Заявка принята. Если в существующей медицинской карте указан email, код подтверждения будет отправлен на этот адрес. В остальных случаях заявку проверит сотрудник клиники.'
+                'Заявка принята. При однозначном совпадении и наличии подходящего контакта код будет направлен на email из медицинской карты. Если код не получен, для подтверждения личности обратитесь в медицинскую организацию.'
             );
     }
 
@@ -35,7 +35,7 @@ class IdentityController extends Controller
         Request $request,
         PatientLinkingService $linking
     ): RedirectResponse {
-        abort_unless($request->user()?->hasRole('patients'), 403);
+        abort_unless(PatientLinkingService::canUseIdentity($request->user()), 403);
 
         $data = $request->validate([
             'request_id' => ['required', 'integer'],
@@ -59,7 +59,7 @@ class IdentityController extends Controller
 
             'manual' => redirect()
                 ->route('patients.profile.index', ['tab' => 'identity'])
-                ->with('success', 'Запрос передан сотруднику клиники для дополнительной проверки.'),
+                ->with('success', 'Автоматическое подтверждение недоступно. Для дополнительной проверки обратитесь в медицинскую организацию.'),
 
             default => redirect()
                 ->route('patients.profile.index', ['tab' => 'identity'])

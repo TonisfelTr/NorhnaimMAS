@@ -4,6 +4,7 @@ namespace App\Services\MedicalDocuments;
 
 use App\Models\LabParameter;
 use App\Models\Patient;
+use App\Support\LegacyMedicalDocumentAiBoundary;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -13,20 +14,7 @@ final class PatientMedicalContextService
 {
     public function build(Patient $patient): array
     {
-        $patient->loadMissing(['doctor', 'diagnose']);
-
-        return [
-            'patient' => $this->patientBlock($patient),
-            'current_diagnosis' => $this->diagnosisBlock($patient),
-            'anamneses' => $this->anamneses($patient),
-            'epicrises' => $this->epicrises($patient),
-            'symptoms' => $this->symptoms($patient),
-            'conditions' => $this->conditions($patient),
-            'prescriptions' => $this->prescriptions($patient),
-            'laboratory_researches' => $this->laboratoryResearches($patient),
-            'instrumental_researches' => $this->instrumentalResearches($patient),
-            'tests' => $this->tests($patient),
-        ];
+        throw new \LogicException(LegacyMedicalDocumentAiBoundary::MESSAGE);
     }
 
     private function patientBlock(Patient $patient): array

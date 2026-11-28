@@ -38,9 +38,74 @@ class Clinic extends Model implements HasMedia
         return Carbon::parse($value)->format('d.m.Y H:i:s');
     }
 
+    /**
+     * Legacy relation through doctors.clinic_id.
+     *
+     * Keep it while old application code is being migrated.
+     * New code must use doctors() or doctorLinks().
+     */
     public function doctor(): HasMany
     {
-        return $this->HasMany(Doctor::class);
+        return $this->hasMany(Doctor::class);
+    }
+
+    /**
+     * All doctors linked to this clinic, regardless of relationship status.
+     */
+    public function doctors(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            Doctor::class,
+            'clinic_doctors',
+            'clinic_id',
+            'doctor_id'
+        )
+            ->using(ClinicDoctor::class)
+            ->withPivot([
+                'id',
+                'status',
+                'is_primary',
+                'position_title',
+                'employment_type',
+                'ready_for_telemedicine',
+                'started_at',
+                'ended_at',
+                'created_by_user_id',
+                'accepted_at',
+                'source',
+            ])
+            ->withTimestamps();
+    }
+
+    public function activeDoctors(): BelongsToMany
+    {
+        return $this->doctors()
+            ->wherePivot('status', ClinicDoctor::STATUS_ACTIVE);
+    }
+
+    public function doctorLinks(): HasMany
+    {
+        return $this->hasMany(ClinicDoctor::class, 'clinic_id');
+    }
+
+    public function medicalOrganization(): BelongsTo
+    {
+        return $this->belongsTo(MedicalOrganization::class, 'medical_organization_id');
+    }
+
+    public function licenseAssignments(): HasMany
+    {
+        return $this->hasMany(MedicalOrganizationLicenseClinic::class, 'clinic_id');
+    }
+
+    public function userMemberships(): HasMany
+    {
+        return $this->hasMany(ClinicUserMembership::class, 'clinic_id');
+    }
+
+    public function doctorInvitations(): HasMany
+    {
+        return $this->hasMany(ClinicDoctorInvitation::class, 'clinic_id');
     }
 
     public function patientMemberships(): HasMany

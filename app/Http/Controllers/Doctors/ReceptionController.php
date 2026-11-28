@@ -14,7 +14,10 @@ use App\Models\HospitalBedAssignment;
 use App\Models\Patient;
 use App\Models\RegistryRecord;
 use App\Support\HospitalDepartmentEligibility;
+use App\Support\LegacyReceptionPatientAccess;
 use App\Support\PatientCareScope;
+use App\Support\PatientClinicRevocation;
+use App\Support\ReceptionRecordAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -266,7 +269,7 @@ class ReceptionController extends Controller
 
     /**
      * Текущее пребывание определяется размещением, независимо от клиники врача.
-     * Даже в debug обязательны незавершённое размещение и корректная койка/палата.
+     * Обязательны незавершённое размещение и корректная койка/палата.
      */
     private function activeInpatientAssignments(): Builder
     {
@@ -320,10 +323,6 @@ class ReceptionController extends Controller
     ): Builder {
         $query = Patient::query();
 
-        if ($isDebug) {
-            return $query;
-        }
-
         if ($privateDoctorId) {
             return $query->where(static function (Builder $patient) use ($privateDoctorId): void {
                 $patient->where('doctor_id', $privateDoctorId)
@@ -338,6 +337,9 @@ class ReceptionController extends Controller
         if (!$clinicId || $clinicId <= 0) {
             return $query->whereRaw('1 = 0');
         }
+
+        // An explicit detachment takes priority over legacy ownership and visit history.
+        PatientClinicRevocation::exclude($query, $clinicId, 'patients.id');
 
         return $query->where(function (Builder $patient) use ($clinicId): void {
             $patient->whereIn(
@@ -365,10 +367,6 @@ class ReceptionController extends Controller
         ?int $privateDoctorId,
         bool $isDebug
     ): Builder {
-        if ($isDebug) {
-            return $query;
-        }
-
         if ($privateDoctorId) {
             return $query->where('doctor_id', $privateDoctorId);
         }
@@ -376,6 +374,8 @@ class ReceptionController extends Controller
         if (!$clinicId || $clinicId <= 0) {
             return $query->whereRaw('1 = 0');
         }
+
+        PatientClinicRevocation::exclude($query, $clinicId, 'registry_records.patient_id');
 
         return $query->where(function (Builder $record) use ($clinicId): void {
             $record->where('clinic_id', $clinicId)
@@ -655,7 +655,7 @@ class ReceptionController extends Controller
         $validator = Validator::make(
             $request->all(),
             [
-                'patient_id' => 'nullable|integer|exists:patients,id',
+                'patient_id' => 'nullable|integer|min:1',
                 'surname' => 'required|string|max:255',
                 'name' => 'required|string|max:255',
                 'patronym' => 'nullable|string|max:255',
@@ -948,47 +948,39 @@ $this->validateAppointmentWithinClinicSchedule($selectedDoctor, Carbon::instance
                 (string) $validatedData['appointment_format']
             );
 
-            if (!empty($validatedData['patient_id'])) {
-                $patient = Patient::query()
-                    ->lockForUpdate()
-                    ->findOrFail($validatedData['patient_id']);
-            } else {
-                /*
-                 * Паспорт больше не является ключом пациента.
-                 * Для нового ввода сначала пытаемся найти человека по СНИЛС.
-                 */
-                $patient = Patient::query()
-                    ->where('snils', $validatedData['snils'])
-                    ->lockForUpdate()
-                    ->first() ?? new Patient();
-            }
+            $patient = LegacyReceptionPatientAccess::resolveForBooking(
+                $clinicId,
+                isset($validatedData['patient_id']) ? (int) $validatedData['patient_id'] : null,
+                (string) $validatedData['snils']
+            );
 
-            // Проверяем повторно при сохранении: пациент мог быть госпитализирован
-            // после открытия формы или найден по СНИЛС вместо выбранного ID.
+            // Check the current care mode after identity and clinic access are established.
             if ($patient->exists && PatientCareScope::isCurrentlyInpatient((int) $patient->id)) {
                 throw ValidationException::withMessages([
                     'patient_id' => 'Пациент сейчас находится в стационаре. Новая амбулаторная запись доступна после завершения госпитализации.',
                 ]);
             }
 
-            $patient->fill([
-                'surname' => $validatedData['surname'],
-                'name' => $validatedData['name'],
-                'patronym' => $validatedData['patronym'] ?? null,
-                'birth_at' => $validatedData['birth_at'],
-                'gender' => $validatedData['gender'],
-                'address_registration' => $validatedData['address_registration'],
-                'address_residence' => $validatedData['address_residence'],
-                'birth_place' => $validatedData['birth_place'],
-                'snils' => $validatedData['snils'],
-                'oms' => $validatedData['oms'],
-                'doctor_id' => $doctorId,
-                'serial' => $validatedData['patient_document_series'],
-                'number' => $validatedData['patient_document_number'],
-            ]);
-            $patient->save();
+            // Booking is not a patient-profile edit or a transfer to a different doctor.
+            // Identity documents and representatives are created only for a new patient.
+            if (!$patient->exists) {
+                $patient->fill([
+                    'surname' => $validatedData['surname'],
+                    'name' => $validatedData['name'],
+                    'patronym' => $validatedData['patronym'] ?? null,
+                    'birth_at' => $validatedData['birth_at'],
+                    'gender' => $validatedData['gender'],
+                    'address_registration' => $validatedData['address_registration'],
+                    'address_residence' => $validatedData['address_residence'],
+                    'birth_place' => $validatedData['birth_place'],
+                    'snils' => $validatedData['snils'],
+                    'oms' => $validatedData['oms'],
+                    'doctor_id' => $doctorId,
+                    'serial' => $validatedData['patient_document_series'] ?? null,
+                    'number' => $validatedData['patient_document_number'] ?? null,
+                ]);
+                $patient->save();
 
-            if (empty($validatedData['patient_id'])) {
                 $this->upsertPrimaryPatientIdentityDocument(
                     $patient->id,
                     $validatedData
@@ -2451,7 +2443,8 @@ private function assertDoctorAvailableForReception(
     public function index(Request $request): View
     {
         $user = $request->user();
-        $isDebug = app()->hasDebugModeEnabled();
+        // APP_DEBUG must never grant access to clinical records.
+        $isDebug = false;
 
         $doctor = $user && method_exists($user, 'doctor')
             ? $user->doctor()->with('clinic')->first()
@@ -2759,7 +2752,8 @@ $futureReceptionsQuery = (clone $receptionsQuery)->reorder();
     {
         $now = Carbon::now();
         $user = $request->user();
-        $isDebug = app()->hasDebugModeEnabled();
+        // APP_DEBUG must never grant access to clinical records.
+        $isDebug = false;
 
         $doctor = $user && method_exists($user, 'doctor')
             ? $user->doctor()->first()
@@ -2809,6 +2803,10 @@ $query->where('appointment', true)->orWhere(function ($past) use ($now): void {
             } else {
                 $recordsQuery->whereRaw('1 = 0');
             }
+        }
+
+        if ($currentClinicId) {
+            PatientClinicRevocation::exclude($recordsQuery, $currentClinicId, 'registry_records.patient_id');
         }
 
         /*
@@ -3014,12 +3012,6 @@ $query->where('appointment', true)->orWhere(function ($past) use ($now): void {
         $record = $registryRecord;
 
         $currentClinicId = $this->currentReceptionClinicId(request());
-        // clinic-telemedicine-timezones:timezone-edit-context:v1:begin
-        $appointmentTimeContext = \App\Support\ClinicAppointmentTime::formContext(
-            $record, $currentClinicId, request()->session()->getOldInput()
-        );
-        // clinic-telemedicine-timezones:timezone-edit-context:v1:end
-
         // Проверяем доступ до загрузки пациента и его документов.
         if (
             !$currentClinicId
@@ -3030,6 +3022,14 @@ $query->where('appointment', true)->orWhere(function ($past) use ($now): void {
                 'Нельзя открыть запись другой клиники.'
             );
         }
+
+        ReceptionRecordAccess::assertAllowed(request()->user(), $record);
+
+        // clinic-telemedicine-timezones:timezone-edit-context:v1:begin
+        $appointmentTimeContext = \App\Support\ClinicAppointmentTime::formContext(
+            $record, $currentClinicId, request()->session()->getOldInput()
+        );
+        // clinic-telemedicine-timezones:timezone-edit-context:v1:end
 
         // Получаем пациента, связанного с записью на приём.
         $record->loadMissing('patient');
@@ -3147,91 +3147,101 @@ $query->where('appointment', true)->orWhere(function ($past) use ($now): void {
 
     public function update(UpdateRegistryRecordRequest $request, $id)
     {
-        $record = RegistryRecord::with('patient')->findOrFail($id);
+        // Retain all permission locks until both the appointment and patient changes commit.
+        return DB::transaction(function () use ($request, $id) {
+            $record = RegistryRecord::query()->lockForUpdate()->findOrFail($id);
 
-        $currentClinicId = $this->currentReceptionClinicId(
-            $request
-        );
-
-        if (!$currentClinicId) {
-            abort(
-                403,
-                'Не удалось определить клинику пользователя.'
+            $currentClinicId = $this->currentReceptionClinicId(
+                $request
             );
-        }
 
-        if (
-            (int) $record->clinic_id
-            !== (int) $currentClinicId
-        ) {
-            abort(
-                403,
-                'Нельзя изменить запись другой клиники.'
-            );
-        }
+            if (!$currentClinicId) {
+                abort(
+                    403,
+                    'Не удалось определить клинику пользователя.'
+                );
+            }
 
-        $appointmentFormat = (string) $request->appointment_format;
+            if (
+                (int) $record->clinic_id
+                !== (int) $currentClinicId
+            ) {
+                abort(
+                    403,
+                    'Нельзя изменить запись другой клиники.'
+                );
+            }
 
-        $this->assertAppointmentFormatEnabled(
-            $currentClinicId,
-            $appointmentFormat
-        );
+            $appointmentFormat = (string) $request->appointment_format;
 
-        $selectedDoctor = Doctor::findOrFail(
-            $request->doctor_id
-        );
-
-        $this->assertDoctorAvailableForReception(
-            $selectedDoctor,
-            $currentClinicId,
-            $appointmentFormat
-        );
-
-        $appointmentDuration = $this->changedAppointmentDuration($request, $record);
-        if ($appointmentDuration !== null) {
-            $this->validateAppointmentWithinClinicSchedule(
-                $selectedDoctor,
-                /* clinic-telemedicine-timezones:timezone-update-clinic-validation:v1:begin */ Carbon::instance($this->appointmentStart((string) $request->appointment_datetime, (int) $currentClinicId)) /* clinic-telemedicine-timezones:timezone-update-clinic-validation:v1:end */,
+            $this->assertAppointmentFormatEnabled(
+                $currentClinicId,
                 $appointmentFormat
             );
-            $this->assertDoctorAppointmentTime(
-                (int) $selectedDoctor->id, (int) $currentClinicId,
-                (string) $request->appointment_datetime, $appointmentDuration, $appointmentFormat
+
+            $selectedDoctor = Doctor::findOrFail(
+                $request->doctor_id
             );
-            $record->setAttribute('appointment_duration_minutes', $appointmentDuration);
-            $record->doctor_id = $selectedDoctor->id;
-// clinic-telemedicine-timezones:timezone-update-stamp:v1:begin
-\App\Support\ClinicAppointmentTime::stamp(
-                $record,
-                $this->appointmentStart((string) $request->appointment_datetime, (int) $currentClinicId),
-                (int) $currentClinicId
+
+            $this->assertDoctorAvailableForReception(
+                $selectedDoctor,
+                $currentClinicId,
+                $appointmentFormat
             );
-// clinic-telemedicine-timezones:timezone-update-stamp:v1:end
-            $record->appointment_format = $appointmentFormat;
-        }
 
-        $record->clinic_id = $currentClinicId;
+            $appointmentDuration = $this->changedAppointmentDuration($request, $record);
+            if ($appointmentDuration !== null) {
+                $this->validateAppointmentWithinClinicSchedule(
+                    $selectedDoctor,
+                    /* clinic-telemedicine-timezones:timezone-update-clinic-validation:v1:begin */ Carbon::instance($this->appointmentStart((string) $request->appointment_datetime, (int) $currentClinicId)) /* clinic-telemedicine-timezones:timezone-update-clinic-validation:v1:end */,
+                    $appointmentFormat
+                );
+                $this->assertDoctorAppointmentTime(
+                    (int) $selectedDoctor->id, (int) $currentClinicId,
+                    (string) $request->appointment_datetime, $appointmentDuration, $appointmentFormat
+                );
+                $record->setAttribute('appointment_duration_minutes', $appointmentDuration);
+                $record->doctor_id = $selectedDoctor->id;
+    // clinic-telemedicine-timezones:timezone-update-stamp:v1:begin
+    \App\Support\ClinicAppointmentTime::stamp(
+                    $record,
+                    $this->appointmentStart((string) $request->appointment_datetime, (int) $currentClinicId),
+                    (int) $currentClinicId
+                );
+    // clinic-telemedicine-timezones:timezone-update-stamp:v1:end
+                $record->appointment_format = $appointmentFormat;
+            }
 
-        $record->save();
+            $patient = Patient::query()->without('doctor')->whereKey($record->patient_id)->lockForUpdate()->firstOrFail();
+            $mayEditIdentity = LegacyReceptionPatientAccess::assertCanBookAndMayEditLegacyIdentity($patient, $currentClinicId);
 
-        $patient = $record->patient;
-        $patient->fill($request->only([
-            'surname', 'name', 'patronym', 'birth_at', 'gender',
-            'address_registration', 'address_residence',
-            'serial', 'number', 'department_code',
-            'issued_by', 'issued_at', 'birth_place',
-            'snils', 'oms'
-        ]));
-        $patient->save();
+            $record->clinic_id = $currentClinicId;
 
-        return redirect()
-            ->route('doctors.reception.index')
-            ->with('success', 'Запись успешно обновлена.');
+            $record->save();
+
+            if ($mayEditIdentity) {
+                $patient->fill($request->only([
+                    'surname', 'name', 'patronym', 'birth_at', 'gender',
+                    'address_registration', 'address_residence',
+                    'serial', 'number', 'department_code',
+                    'issued_by', 'issued_at', 'birth_place',
+                    'snils', 'oms'
+                ]));
+                $patient->save();
+            }
+
+            return redirect()
+                ->route('doctors.reception.index')
+                ->with('success', $mayEditIdentity
+                    ? 'Запись успешно обновлена.'
+                    : 'Запись успешно обновлена. Данные карточки пациента не изменены.');
+        }, 3);
     }
 
     public function destroy($id)
     {
         $record = RegistryRecord::findOrFail($id);
+        \App\Support\ReceptionRecordAccess::assertAllowed(request()->user(), $record);
         if ($record->appointment_format === 'telemedicine') {
             return app(TelemedicineJournalController::class)->destroy(
                 request(), $record->patient, (int) $record->getKey(),

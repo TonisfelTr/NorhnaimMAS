@@ -25,7 +25,11 @@ final class PatientMonthlyAppointmentLimit
         Clinic $clinic,
         string $clinicDate
     ): array {
-        $timezone = ClinicAppointmentTime::timezone($clinic);
+        return $this->usageForTimezone($patient, ClinicAppointmentTime::timezone($clinic), $clinicDate);
+    }
+
+    public function usageForTimezone(Patient $patient, string $timezone, string $clinicDate): array
+    {
         $zone = new DateTimeZone($timezone);
 
         $date = DateTimeImmutable::createFromFormat('!Y-m-d', $clinicDate, $zone);

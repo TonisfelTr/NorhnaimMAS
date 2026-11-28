@@ -10,6 +10,7 @@ use DateTimeInterface;
 use DateTimeZone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -169,7 +170,8 @@ trait ValidatesDoctorAppointmentTime
         int $durationMinutes,
         string $appointmentFormat = 'in_person'
     ): void {
-        $doctor = Doctor::query()->where('clinic_id', $clinicId)->findOrFail($doctorId);
+        abort_unless(DB::transactionLevel() > 0, 500);
+        $doctor = Doctor::query()->where('clinic_id', $clinicId)->lockForUpdate()->findOrFail($doctorId);
         $this->assertAppointmentFormatAccess($doctor, $clinicId, $appointmentFormat);
         app(DoctorAppointmentAvailability::class)->assert(
             $doctor,

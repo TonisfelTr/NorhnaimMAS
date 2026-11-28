@@ -441,7 +441,7 @@
         if (data.patient_warnings && data.patient_warnings.length) {
             patientWarnings.hidden = false;
             patientWarnings.className = 'alert alert-danger py-2 px-3 small';
-            patientWarnings.innerHTML = '<b>Совпадения с данными пациента:</b><ul class="mb-0 mt-1">'
+            patientWarnings.innerHTML = '<b>Ограниченная проверка справочных данных:</b><ul class="mb-0 mt-1">'
                 + data.patient_warnings.map((item) =>
                     '<li>' + escapeHtml(item.label) + ': '
                     + escapeHtml(item.message) + '</li>'

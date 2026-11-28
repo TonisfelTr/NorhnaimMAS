@@ -171,7 +171,7 @@ final class PatientVisitHistoryController extends Controller
                 'doctor_name' => $doctorName !== '' ? $doctorName : 'Врач не указан',
                 'doctor_speciality' => trim((string) ($doctor?->status ?: $doctor?->profession ?: '')),
                 'clinic_name' => (string) ($clinicNames->get($resolvedClinicId)
-                    ?: ($resolvedClinicId > 0 ? 'Клиника #' . $resolvedClinicId : 'Клиника не указана')),
+                    ?: ($resolvedClinicId > 0 ? 'Клиника #' . $resolvedClinicId : ($record->clinic_id !== null && (int)$record->clinic_id === 0 ? 'Частная практика' : 'Клиника не указана'))),
                 'format' => $telemedicine ? 'Телемедицина' : 'Очный приём',
                 'is_telemedicine' => $telemedicine,
                 'duration' => max(1, (int) ($record->appointment_duration_minutes ?: 30)),

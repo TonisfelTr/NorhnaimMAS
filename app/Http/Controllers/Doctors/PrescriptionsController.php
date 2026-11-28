@@ -11,6 +11,9 @@ use App\Models\Diagnose;
 use App\Models\Drug;
 use App\Models\MedicalPrescription;
 use App\Models\Patient;
+use App\Support\LegacyPrescriptionAccess;
+use App\Services\LegacyClinicalAction;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -463,7 +466,6 @@ class PrescriptionsController extends Controller
                 ) . mb_substr($group, 1),
         };
     }
-
 
     private function prescriptionGroupIcon(string $group): string
     {
@@ -1047,7 +1049,9 @@ class PrescriptionsController extends Controller
      */
     public function create(): View
     {
-        $patients = Patient::select('name', 'surname', 'patronym', 'birth_at')->limit(10)->get();
+        $access = app(LegacyPrescriptionAccess::class);
+        $doctor = $access->doctor(auth()->user());
+        $patients = $access->patients($doctor)->select('name', 'surname', 'patronym', 'birth_at')->limit(10)->get();
         $drugs = Drug::select('name', 'latin_name')->limit(10)->get();
 
         return view(
@@ -1072,184 +1076,189 @@ class PrescriptionsController extends Controller
      */
     public function store(PrescriptionStoreRequest $request): RedirectResponse
     {
-        $patient = Patient::query()
-            ->findOrFail($request->integer('patient_id'));
+        $data=DB::transaction(function () use ($request): array {
+            $scope=LegacyClinicalAction::lock($request->user(),$request->integer('patient_id'));
+            $doctor=$scope['doctor'];
+            $patient=$scope['patient'];
+            $drug = Drug::query()->findOrFail($request->integer('drug_id'));
 
-        $drug = Drug::query()
-            ->findOrFail($request->integer('drug_id'));
+            $patientNameInitial = mb_substr(
+                $patient->name ?? '',
+                0,
+                1,
+                'UTF-8'
+            );
 
-        $doctor = $request->user()?->doctor;
+            $patientPatronymInitial = mb_substr(
+                $patient->patronym ?? '',
+                0,
+                1,
+                'UTF-8'
+            );
 
-        if (!$doctor) {
-            return back()
-                ->withInput()
-                ->withErrors([
-                    'prescription' =>
-                        'Невозможно создать рецепт: '
-                        . 'у пользователя не найдена карточка врача.',
-                ])
-                ->with('open_prescription_modal', true);
-        }
+            /*
+             * Источник истины для формы рецепта — поле drugs.strict.
+             * Например, для Алпразолама strict = true.
+             */
+            $isStrict = (bool)$drug->strict;
 
-        $patientNameInitial = mb_substr(
-            $patient->name ?? '',
-            0,
-            1,
-            'UTF-8'
-        );
+            abort_if(blank($patient->getRawOriginal('birth_at')),422,'Не указана дата рождения пациента.');
+            return [
+                'context_version' => PrescriptionsJob::CONTEXT_VERSION,
+                'actor_user_id' => (int)$scope['user']->id,
+                'clinic_id' => (int)$scope['clinic']->id,
+                'organization_id' => $scope['organizationId'],
+                'clinical_hold_revision' => $scope['revision'],
+                'doctor_id' => (int)$doctor->getKey(),
+                'doctor_name' => $this->getDoctorFullName(),
 
-        $patientPatronymInitial = mb_substr(
-            $patient->patronym ?? '',
-            0,
-            1,
-            'UTF-8'
-        );
+                'patient_id' => (int)$patient->getKey(),
+                'patient_name' => trim(
+                    "{$patient->surname} "
+                    . "{$patientNameInitial}. "
+                    . "{$patientPatronymInitial}."
+                ),
 
-        /*
-         * Источник истины для формы рецепта — поле drugs.strict.
-         * Например, для Алпразолама strict = true.
-         */
-        $isStrict = (bool)$drug->strict;
+                'generic_name' => $drug->latin_name,
+                'drug_form' => $request->drug_form,
+                'dosage' => $request->dosage,
+                'quantity' => $request->quantity,
+                'standards' => $request->standard,
+                'usage_instructions' => $request->usage_instructions,
+                'prescription_form' => $isStrict
+                    ? '№ 148-1/у-88'
+                    : '№ 107-1/у',
+                'issued_at' => now()->toDateString(),
+                'validity_period' => $request->validity_period,
+                'birth_at' => Carbon::parse($patient->getRawOriginal('birth_at'))->toDateString(),
+                'is_strict' => $isStrict,
+            ];
 
-        $data = [
-            'doctor_id' => (int)$doctor->getKey(),
-            'doctor_name' => $this->getDoctorFullName(),
-
-            'patient_id' => (int)$patient->getKey(),
-            'patient_name' => trim(
-                "{$patient->surname} "
-                . "{$patientNameInitial}. "
-                . "{$patientPatronymInitial}."
-            ),
-
-            'generic_name' => $drug->latin_name,
-            'drug_form' => $request->drug_form,
-            'dosage' => $request->dosage,
-            'quantity' => $request->quantity,
-            'standards' => $request->standard,
-            'usage_instructions' => $request->usage_instructions,
-            'prescription_form' => $isStrict
-                ? '№ 148-1/у-88'
-                : '№ 107-1/у',
-            'issued_at' => now()->toDateString(),
-            'validity_period' => $request->validity_period,
-            'birth_at' => Carbon::parse(
-                $request->birth_at
-            )->toDateString(),
-            'is_strict' => $isStrict,
-        ];
+        });
 
         PrescriptionsJob::dispatch($data);
 
         return redirect()
             ->route(
                 'doctors.patients.medical_card',
-                $patient->id
+                $data['patient_id']
             )
             ->with('success', 'Рецепт передан на создание.');
     }
 
     public function print(Request $request)
     {
-        $patient = Patient::findOrFail($request->patient_id);
-        $drug = Drug::where('id', $request->drug_id)->firstOrFail();
-        $doctor = Auth::user()->doctor;
+        return DB::transaction(function () use ($request) {
+            $scope=LegacyClinicalAction::lock($request->user(),$request->integer('patient_id'));
+            $doctor=$scope['doctor'];
+            $patient=$scope['patient'];
+            $drug = Drug::where('id', $request->drug_id)->firstOrFail();
 
-        $shortForms = [
-            'Таблетки' => 'Tab',
-            'Драже' => 'Dragee',
-            'Ампулы' => 'Sol',
-            'Капсулы' => 'Caps'
-        ];
+            $shortForms = [
+                'Таблетки' => 'Tab',
+                'Драже' => 'Dragee',
+                'Ампулы' => 'Sol',
+                'Капсулы' => 'Caps'
+            ];
 
-        $data = [
-            'patientFullName' => $patient->surname . ' ' . substr($patient->name, 0, 1) . '. ' . substr($patient->patronym, 0, 1) . '.',
-            'patientBirthday' => Carbon::parse($patient->birth_at)->format('d.m.Y'),
-            'doctorFullName' => ($doctor->surname ?? 'Администратор') . ' ' . ($doctor->name ?? 'Тест') . ' ' . ($doctor->patronym ?? 'Админович'),
-            'drugShortForm' => $shortForms[$request->drug_form] ?? $request->drug_form,
-            'drugLatinName' => $this->toGenitiveCase($drug->latin_name),
-            'drugDose' => $request->dosage,
-            'drugQuantity' => $request->quantity,
-            'drugStandardCount' => $request->ampule_volume ? $request->ampule_volume . ' мл' : '',
-            'drugStandards' => $request->standard ?? '1',
-            'drugUsingSchema' => $request->usage_instructions,
-            'dateAsDay' => date('d'),
-            'dateAsMonth' => now()->translatedFormat('F'),
-            'dateAsYear' => date('Y'),
-        ];
+            $data = [
+                'patientFullName' => $patient->surname . ' ' . substr($patient->name, 0, 1) . '. ' . substr($patient->patronym, 0, 1) . '.',
+                'patientBirthday' => Carbon::parse($patient->birth_at)->format('d.m.Y'),
+                'doctorFullName' => ($doctor->surname ?? 'Администратор') . ' ' . ($doctor->name ?? 'Тест') . ' ' . ($doctor->patronym ?? 'Админович'),
+                'drugShortForm' => $shortForms[$request->drug_form] ?? $request->drug_form,
+                'drugLatinName' => $this->toGenitiveCase($drug->latin_name),
+                'drugDose' => $request->dosage,
+                'drugQuantity' => $request->quantity,
+                'drugStandardCount' => $request->ampule_volume ? $request->ampule_volume . ' мл' : '',
+                'drugStandards' => $request->standard ?? '1',
+                'drugUsingSchema' => $request->usage_instructions,
+                'dateAsDay' => date('d'),
+                'dateAsMonth' => now()->translatedFormat('F'),
+                'dateAsYear' => date('Y'),
+            ];
 
+            $bladeTemplate = (bool)$drug->strict
+                ? 'doctors.prescriptions.148-1у'
+                : 'doctors.prescriptions.107-1у';
 
-        $bladeTemplate = (bool)$drug->strict
-            ? 'doctors.prescriptions.148-1у'
-            : 'doctors.prescriptions.107-1у';
+            $htmlContent = view(
+                $bladeTemplate,
+                $data
+            )->render();
 
-        $htmlContent = view(
-            $bladeTemplate,
-            $data
-        )->render();
-
-        return response($htmlContent);
+            return response($htmlContent);
+        });
     }
 
     public function printForTable($id)
     {
-        $prescription = MedicalPrescription::findOrFail($id);
+        return DB::transaction(function () use ($id) {
+            $access = app(LegacyPrescriptionAccess::class);
+            $doctor = $access->doctor(auth()->user());
+            $prescription = MedicalPrescription::findOrFail($id);
+            $access->prescription($doctor, $prescription);
+            $scope=LegacyClinicalAction::lock(auth()->user(),(int)$prescription->patient_id);
+            $doctor=$scope['doctor'];
+            $prescription=MedicalPrescription::query()->whereKey($id)->lockForUpdate()->firstOrFail();
+            $access->prescription($doctor,$prescription);
+            abort_unless((int)$prescription->patient_id===(int)$scope['patient']->id,404);
 
-        $shortForms = [
-            'Таблетки' => 'Tab',
-            'Драже' => 'Dragee',
-            'Ампулы' => 'Sol',
-            'Капсулы' => 'Caps'
-        ];
+            $shortForms = [
+                'Таблетки' => 'Tab',
+                'Драже' => 'Dragee',
+                'Ампулы' => 'Sol',
+                'Капсулы' => 'Caps'
+            ];
 
-        $fioParts = explode(' ', $prescription->patient_name);
-        $patientFullName = count($fioParts) >= 3
-            ? $fioParts[0] . ' ' . mb_substr($fioParts[1], 0, 1) . '. ' . mb_substr($fioParts[2], 0, 1) . '.'
-            : $prescription->patient_name;
+            $fioParts = explode(' ', $prescription->patient_name);
+            $patientFullName = count($fioParts) >= 3
+                ? $fioParts[0] . ' ' . mb_substr($fioParts[1], 0, 1) . '. ' . mb_substr($fioParts[2], 0, 1) . '.'
+                : $prescription->patient_name;
 
-        $data = [
-            'patientFullName' => $patientFullName,
-            'patientBirthday' => Carbon::parse($prescription->birth_at)->format('d.m.Y'),
-            'doctorFullName' => $prescription->doctor_name,
-            'drugShortForm' => $shortForms[$prescription->drug_form] ?? $prescription->drug_form,
-            'drugLatinName' => $this->toGenitiveCase($prescription->generic_name),
-            'drugDose' => $prescription->dosage,
-            'drugQuantity' => $prescription->quantity,
-            'drugStandardCount' => (
+            $data = [
+                'patientFullName' => $patientFullName,
+                'patientBirthday' => Carbon::parse($prescription->birth_at)->format('d.m.Y'),
+                'doctorFullName' => $prescription->doctor_name,
+                'drugShortForm' => $shortForms[$prescription->drug_form] ?? $prescription->drug_form,
+                'drugLatinName' => $this->toGenitiveCase($prescription->generic_name),
+                'drugDose' => $prescription->dosage,
+                'drugQuantity' => $prescription->quantity,
+                'drugStandardCount' => (
+                    (bool)$prescription->is_strict
+                    || str_contains(
+                        (string)$prescription->prescription_form,
+                        '148'
+                    )
+                ) && $prescription->standards
+                    ? $prescription->standards . ' мл'
+                    : '',
+                'drugStandards' => $prescription->standards,
+                'drugUsingSchema' => $prescription->usage_instructions,
+                'dateAsDay' => now()->format('d'),
+                'dateAsMonth' => now()->translatedFormat('F'),
+                'dateAsYear' => now()->format('Y'),
+            ];
+
+            $isStrict =
                 (bool)$prescription->is_strict
                 || str_contains(
-                    (string)$prescription->prescription_form,
+                    mb_strtolower(
+                        trim((string)$prescription->prescription_form)
+                    ),
                     '148'
-                )
-            ) && $prescription->standards
-                ? $prescription->standards . ' мл'
-                : '',
-            'drugStandards' => $prescription->standards,
-            'drugUsingSchema' => $prescription->usage_instructions,
-            'dateAsDay' => now()->format('d'),
-            'dateAsMonth' => now()->translatedFormat('F'),
-            'dateAsYear' => now()->format('Y'),
-        ];
+                );
 
-        $isStrict =
-            (bool)$prescription->is_strict
-            || str_contains(
-                mb_strtolower(
-                    trim((string)$prescription->prescription_form)
-                ),
-                '148'
-            );
+            $bladeTemplate = $isStrict
+                ? 'doctors.prescriptions.148-1у'
+                : 'doctors.prescriptions.107-1у';
 
-        $bladeTemplate = $isStrict
-            ? 'doctors.prescriptions.148-1у'
-            : 'doctors.prescriptions.107-1у';
+            $htmlContent = view(
+                $bladeTemplate,
+                $data
+            )->render();
 
-        $htmlContent = view(
-            $bladeTemplate,
-            $data
-        )->render();
-
-        return response($htmlContent);
+            return response($htmlContent);
+        });
     }
 
     public function base(Request $request): View
@@ -1548,7 +1557,6 @@ class PrescriptionsController extends Controller
         );
     }
 
-    // NORHNAIM_BENEFIT_PRESCRIPTIONS_V1
     // Paper benefits are a separate immutable document; the existing queue stays unchanged.
     public function storeBenefit(Request $request, Patient $patient, \App\Services\BenefitPrescriptionService $service)
     {
@@ -1584,8 +1592,24 @@ class PrescriptionsController extends Controller
 
     public function repeatPrescription(MedicalPrescription $prescription): RedirectResponse
     {
-        $prescription->replicate()->save();
+        return DB::transaction(function () use ($prescription): RedirectResponse {
+            $access = app(LegacyPrescriptionAccess::class);
+            $doctor = $access->doctor(auth()->user());
+            $access->prescription($doctor, $prescription);
+            $scope=LegacyClinicalAction::lock(auth()->user(),(int)$prescription->patient_id);
+            $doctor=$scope['doctor'];
+            $prescription=MedicalPrescription::query()->whereKey($prescription->id)->lockForUpdate()->firstOrFail();
+            $access->prescription($doctor,$prescription);
+            abort_unless((int)$prescription->patient_id===(int)$scope['patient']->id,404);
+            // Reissuing a numbered or strict prescription by cloning is unsafe.
+            // Keep the old repeat operation only for unnumbered non-strict entries.
+            abort_if($prescription->is_strict || filled($prescription->number)
+                || filled($prescription->series)
+                || str_contains((string) $prescription->prescription_form, '148'), 422,
+                'Для повторного рецепта требуется новое оформление врачом.');
+            $prescription->replicate()->save();
 
-        return redirect()->back();
+            return redirect()->back();
+        });
     }
 }

@@ -9,12 +9,10 @@ use App\Models\User;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as PasswordRule;
-use Spatie\Permission\Models\Role;
 use Throwable;
 
 class UserController extends Controller
@@ -39,11 +37,15 @@ class UserController extends Controller
 
         $request->session()->regenerate();
 
-        $banned = Banned::query()
+        $banned = Banned::query()->active()
             ->where('user_id', Auth::id())
+            ->orderByDesc('id')
             ->first();
 
         if (! $banned) {
+            if (\App\Models\RegistrationRequest::query()->where('user_id', Auth::id())->exists()) {
+                return redirect()->intended(route('registration.status'));
+            }
             return redirect()->back();
         }
 
@@ -66,92 +68,9 @@ class UserController extends Controller
 
     public function register(Request $request)
     {
-        $request->merge([
-            'login' => trim((string) $request->input('login')),
-            'email' => mb_strtolower(trim((string) $request->input('email'))),
-        ]);
-
-        $validator = Validator::make(
-            $request->all(),
-            [
-                'g-recaptcha-response' => ['required'],
-                'login' => ['required', 'string', 'min:2', 'max:255', 'unique:users,login'],
-                'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-                'password' => ['required', 'confirmed', PasswordRule::min(8)],
-                'accept_privacy' => ['accepted'],
-            ],
-            [
-                'g-recaptcha-response.required' => 'Не удалось отличить Вас от бота. Повторите попытку.',
-                'login.required' => 'Укажите имя или логин.',
-                'login.unique' => 'Такой логин уже используется.',
-                'email.required' => 'Укажите электронную почту.',
-                'email.email' => 'Укажите корректный адрес электронной почты.',
-                'email.unique' => 'Пользователь с такой электронной почтой уже зарегистрирован.',
-                'password.required' => 'Укажите пароль.',
-                'password.confirmed' => 'Пароли не совпадают.',
-                'password.min' => 'Пароль должен содержать не менее :min символов.',
-                'accept_privacy.accepted' => 'Необходимо согласиться с политикой конфиденциальности.',
-            ]
+        return app(PublicRegistrationController::class)->store(
+            $request, app(\App\Services\PublicRegistrationService::class)
         );
-
-        if ($validator->fails()) {
-            return redirect()
-                ->back()
-                ->withInput($request->except([
-                    'password',
-                    'password_confirmation',
-                    'g-recaptcha-response',
-                ]))
-                ->withErrors($validator)
-                ->with('open_modal', 'authorization-block')
-                ->with('auth_mode', 'register');
-        }
-
-        $data = $validator->validated();
-
-        try {
-            DB::transaction(function () use ($data): void {
-                /*
-                 * В текущей схеме users.email_verified_at NOT NULL.
-                 * Пока отдельная email-верификация не внедрена, сохраняем дату
-                 * регистрации. На следующем этапе это можно заменить полноценной
-                 * верификацией email.
-                 */
-                $user = User::query()->create([
-                    'login' => $data['login'],
-                    'email' => $data['email'],
-                    'password' => $data['password'],
-                    'email_verified_at' => now(),
-                ]);
-
-                $patientRole = Role::findOrCreate('patients', 'web');
-                $user->assignRole($patientRole);
-
-                /*
-                 * Patient здесь намеренно НЕ создаём.
-                 * Медкарта могла быть заведена врачом раньше. Безопасную привязку
-                 * User -> Patient делаем отдельно в панели пациента после
-                 * подтверждения личности.
-                 */
-            });
-        } catch (Throwable $e) {
-            report($e);
-
-            return redirect()
-                ->back()
-                ->withInput($request->only('login', 'email'))
-                ->withErrors([
-                    'email' => 'Не удалось завершить регистрацию. Повторите попытку.',
-                ])
-                ->with('open_modal', 'authorization-block')
-                ->with('auth_mode', 'register');
-        }
-
-        return redirect()
-            ->route('main.index')
-            ->with('open_modal', 'authorization-block')
-            ->with('auth_mode', 'login')
-            ->with('auth_success', 'Регистрация завершена. Теперь войдите в систему.');
     }
 
     public function forgotPassword(Request $request)

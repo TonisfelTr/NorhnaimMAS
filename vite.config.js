@@ -48,6 +48,7 @@ export default defineConfig({
                 'resources/js/assignments.js',
                 'resources/js/consilium-modal.js',
                 'resources/js/military-commission-form.js',
+                'resources/js/laboratory-realtime.js',
             ],
             refresh: true,
         }),

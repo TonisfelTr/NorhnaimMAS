@@ -6,6 +6,7 @@ use App\Models\Doctor;
 use App\Models\Patient;
 use App\Models\RegistryRecord;
 use App\Models\User;
+use App\Services\ClinicAccessService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -30,13 +31,20 @@ final class TelemedicineJournalAccess
         if (!$user || (int) $user->getKey() <= 0) {
             return array_replace($result, ['reason' => 'Требуется вход в систему.']);
         }
+        // Platform administration is not a clinical scheduling role, even with
+        // an additional staff role or an enabled debug configuration.
+        if ($user->hasRole('admins')) {
+            return array_replace($result, ['reason' => 'Администратору платформы недоступен клинический журнал.']);
+        }
         if (!$context['valid']) return array_replace($result, ['reason' => $context['reason']]);
         $clinicId = $context['clinic_id'];
+        if ($clinicId > 0 && PatientClinicRevocation::isRevoked((int) $patient->getKey(), $clinicId)) {
+            return array_replace($result, ['reason' => 'Доступ к записям пациента недоступен.']);
+        }
         $result['admin_clinic_ids'] = $this->adminClinicIds($user);
         if ($clinicId > 0 && in_array($clinicId, $result['admin_clinic_ids'], true)) {
             return array_replace($result, ['allowed' => true, 'mode' => 'clinic_admin']);
         }
-        // An additional admins role is NOT a veto when the user is this doctor.
         if ($user->hasRole('doctors')) {
             $doctors = Doctor::query()->where('user_id', $user->getKey())->get();
             foreach ($doctors as $doctor) {
@@ -91,17 +99,13 @@ final class TelemedicineJournalAccess
         ];
     }
 
-    /** No global admins/email/debug bypass. A real clinic binding is required. */
+    /** Clinical scheduling is limited to local administrative authority. */
     public function adminClinicIds(?User $user): array
     {
-        if (!$user || !$user->hasRole('clinic_admin')) return [];
-        $ids = Doctor::query()->where('user_id', $user->getKey())->pluck('clinic_id')->all();
-        // Server configuration supports administrators WITHOUT fabricated doctor profiles.
-        $map = (array) config('telemedicine_journal_access.clinic_admin_user_clinics', []);
-        foreach ((array) ($map[(string) $user->getKey()] ?? []) as $id) $ids[] = $id;
-        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($id) => $id > 0)));
-        if ($ids === []) return [];
-        return $this->liveTable('clinics')->whereIn('id', $ids)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        if (!$user || $user->hasRole('admins')) {
+            return [];
+        }
+        return app(ClinicAccessService::class)->accessibleClinicIds($user);
     }
 
     public function hasAdministrativeClinic(?User $user): bool
@@ -114,9 +118,27 @@ final class TelemedicineJournalAccess
         $scope = $this->explain($user, $patient);
         $query = RegistryRecord::query()->withTrashed()->where('patient_id', $patient->getKey());
         if (!$scope['allowed']) return $query->whereRaw('1 = 0');
-        if ($scope['clinic_id'] > 0) return $query->where('clinic_id', $scope['clinic_id']);
+        if ($scope['clinic_id'] > 0) {
+            $query->where('registry_records.clinic_id', $scope['clinic_id']);
+            return $this->restrictJournalRead($user, $query);
+        }
         return $query->where('doctor_id', $scope['doctor_id'])
             ->where(fn ($q) => $q->whereNull('clinic_id')->orWhere('clinic_id', 0));
+    }
+
+    /** Deny-only constraint on the actual record clinic, including fallback historical reads. */
+    public function restrictJournalRead(?User $user, Builder $query): Builder
+    {
+        if (!$user || $user->hasRole('admins')) {
+            return $query->whereRaw('1 = 0');
+        }
+        return $query->whereNotExists(static function ($revoked): void {
+            $revoked->selectRaw('1')->from('patient_clinics as revoked_journal_pc')
+                ->whereColumn('revoked_journal_pc.patient_id', 'registry_records.patient_id')
+                ->whereColumn('revoked_journal_pc.clinic_id', 'registry_records.clinic_id')
+                ->where('revoked_journal_pc.clinic_id', '>', 0)
+                ->where('revoked_journal_pc.is_active', false);
+        });
     }
 
     /** Current substitution, not a future appointment's date or a historical assignment. */

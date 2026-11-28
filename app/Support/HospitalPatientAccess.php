@@ -20,33 +20,10 @@ use Illuminate\Support\Facades\Schema;
  */
 class HospitalPatientAccess
 {
-    /**
-     * The project's bootstrap administrator is a developer-only account.
-     * A generic "admins" role is NOT sufficient to see patients in production.
-     */
-    /**
-     * clinic_admin — глобальный администратор медицинских карт.
-     * Дополнительно сохраняем точный системный аккаунт admin@admin.ru
-     * как совместимый идентификатор проекта.
-     */
+    /** Historical system account only; clinic administration is not clinical authority. */
     public function isGlobalClinicAdmin(User $user): bool
     {
-        if ($user->hasRole('clinic_admin')) {
-            return true;
-        }
-
-        foreach (['email', 'login'] as $field) {
-            if (
-                strcasecmp(
-                    trim((string) $user->getRawOriginal($field)),
-                    'admin@admin.ru'
-                ) === 0
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->isSystemAdmin($user);
     }
 
     public function isDebugAdmin(User $user): bool
@@ -153,17 +130,26 @@ class HospitalPatientAccess
             return true;
         }
 
-        if (app(\App\Support\TelemedicineJournalAccess::class)->canManage($user, $patient)) {
-            return true;
+        // Appointment administration must not unlock the patient's medical history.
+        $journal = app(TelemedicineJournalAccess::class)->explain($user, $patient);
+        if ($user->hasRole('doctors') && $journal['allowed']
+            && in_array($journal['mode'], ['attending', 'acting'], true)) {
+            // The journal must not bypass an explicit revocation in its own context.
+            $journalClinicId = $journal['clinic_id'] ?? null;
+            if ($journalClinicId !== null && ((int) $journalClinicId === 0
+                || ((int) $journalClinicId > 0 && !PatientClinicRevocation::isRevoked(
+                    (int) $patient->getKey(), (int) $journalClinicId
+                )))) {
+                return true;
+            }
         }
 
-        // Ранее согласованный выделенный системный администратор.
-        // Только точный логин/email вместе с системной ролью, не просто роль admins.
-        if ($this->isSystemAdmin($user)) {
-            return true;
-        }
-
-        $clinicIds = $this->staffClinicIds($user);
+        // Deny-only: remove revoked clinics before considering any legacy evidence.
+        // Do not infer new read authority from an active pivot in this migration phase.
+        $clinicIds = array_values(array_filter($this->staffClinicIds($user),
+            static fn (int $clinicId): bool => !PatientClinicRevocation::isRevoked(
+                (int) $patient->getKey(), $clinicId
+            )));
         if ($clinicIds === []) {
             return false;
         }
@@ -284,7 +270,10 @@ class HospitalPatientAccess
 
         return $doctor instanceof Doctor && $doctor->clinic !== null
             && (int) $patient->doctor_id === (int) $doctor->getKey()
-            && $this->belongsToDoctorClinic($patient, $doctor);
+            && $this->belongsToDoctorClinic($patient, $doctor)
+            && ((int) $doctor->clinic_id <= 0 || !PatientClinicRevocation::isRevoked(
+                (int) $patient->getKey(), (int) $doctor->clinic_id
+            ));
     }
 
     private function belongsToDoctorClinic(Patient $patient, Doctor $doctor): bool

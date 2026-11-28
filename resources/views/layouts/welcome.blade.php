@@ -32,7 +32,9 @@
         @vite(['resources/sass/app.sass', 'resources/sass/components.sass'])
         @vite('resources/js/app.js')
 
-        <script src="https://www.google.com/recaptcha/api.js?render={{ env('RECAPTCHAV3_SITEKEY') }}"></script>
+        @if(filled(config('registration.recaptcha_sitekey')))
+            <script src="https://www.google.com/recaptcha/api.js?render={{ config('registration.recaptcha_sitekey') }}"></script>
+        @endif
         @yield('assets')
     </head>
 
@@ -69,23 +71,70 @@
         <x-authorization-component />
 
         <script>
-            grecaptcha.ready(function () {
-                document.querySelectorAll('form').forEach(form => {
-                    form.addEventListener('submit', function (event) {
-                        const currentForm = this;
+            (() => {
+                const siteKey = @json(config('registration.recaptcha_sitekey'));
+                const action = @json(config('registration.recaptcha_action')) || 'submit';
+                const pending = new WeakSet();
+                const verified = new WeakSet();
 
-                        event.preventDefault();
-
-                        grecaptcha.execute('{{ env('RECAPTCHAV3_SITEKEY') }}', { action: 'submit' })
-                            .then(function (token) {
-                                currentForm.querySelectorAll('[name="g-recaptcha-response"]')
-                                    .forEach(input => input.value = token);
-
-                                currentForm.submit();
+                function getToken() {
+                    return new Promise((resolve, reject) => {
+                        if (!siteKey || !window.grecaptcha) {
+                            reject(new Error('CAPTCHA unavailable'));
+                            return;
+                        }
+                        const timer = setTimeout(() => reject(new Error('CAPTCHA timeout')), 12000);
+                        const finish = (callback, value) => {
+                            clearTimeout(timer);
+                            callback(value);
+                        };
+                        try {
+                            window.grecaptcha.ready(() => {
+                                try {
+                                    window.grecaptcha.execute(siteKey, { action }).then(
+                                        token => finish(resolve, token),
+                                        error => finish(reject, error)
+                                    );
+                                } catch (error) { finish(reject, error); }
                             });
+                        } catch (error) { finish(reject, error); }
                     });
+                }
+
+                document.addEventListener('submit', async event => {
+                    const form = event.target;
+                    if (!(form instanceof HTMLFormElement)) return;
+                    const fields = form.querySelectorAll('[name="g-recaptcha-response"]');
+                    if (!fields.length) return;
+                    if (verified.delete(form)) return;
+                    if (event.defaultPrevented) return;
+
+                    event.preventDefault();
+                    if (pending.has(form)) return;
+                    pending.add(form);
+                    const submitter = event.submitter;
+                    fields.forEach(input => input.value = '');
+
+                    try {
+                        const token = await getToken();
+                        if (!token) throw new Error('Empty CAPTCHA token');
+                        if (!form.isConnected) return;
+                        fields.forEach(input => input.value = token);
+                        verified.add(form);
+                        if (submitter && submitter.form === form && !submitter.disabled) {
+                            form.requestSubmit(submitter);
+                        } else {
+                            form.requestSubmit();
+                        }
+                    } catch (error) {
+                        fields.forEach(input => input.value = '');
+                        window.alert('Не удалось выполнить проверку CAPTCHA. Повторите попытку.');
+                    } finally {
+                        verified.delete(form);
+                        pending.delete(form);
+                    }
                 });
-            });
+            })();
         </script>
 
         <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous" defer></script>

@@ -11,7 +11,19 @@ use Throwable;
 
 class MedicationAssignmentClinicalContextService
 {
-    public function build(
+    public function build(int $patientId, array $baseContext = []): array
+    {
+        throw new \LogicException('Unscoped clinical context is disabled.');
+    }
+
+    /** Public reference data only. Never query a patient or patient conditions here. */
+    public function referenceForDrug(int $drugId): array
+    {
+        return $this->collectDrugReference($drugId, []);
+    }
+
+    // Retained only for a future context-aware refactor.
+    private function legacyUnscopedBuild(
         int $patientId,
         array $baseContext = []
     ): array {

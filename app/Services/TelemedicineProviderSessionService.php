@@ -8,6 +8,8 @@ use App\Models\Patient;
 use App\Models\RegistryRecord;
 use App\Support\ClinicAppointmentTime;
 use App\Support\HospitalPatientAccess;
+use App\Support\PatientClinicRevocation;
+use App\Support\TelemedicineJournalAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
@@ -34,18 +36,39 @@ final class TelemedicineProviderSessionService
         return Schema::hasTable(self::TABLE) && $this->journal->ready();
     }
 
+    private function attachmentRevoked(RegistryRecord $record): bool
+    {
+        $clinicId = (int) $record->clinic_id;
+        return PatientClinicRevocation::invitationRevoked((int) $record->getKey())
+            || ($clinicId > 0 && PatientClinicRevocation::isRevoked((int) $record->patient_id, $clinicId));
+    }
+
+    /** Share the patient lock with attachment mutations before locking the visit. */
+    private function lockedPatient(Patient $patient, bool $lock): Patient
+    {
+        if (!$lock) return $patient;
+        abort_unless(DB::transactionLevel() > 0, 500);
+        return Patient::query()->without('doctor')->whereKey($patient->getKey())
+            ->lockForUpdate()->firstOrFail();
+    }
+
     private function scopedRecord($user, Patient $patient, int $recordId, bool $lock = false): RegistryRecord
     {
+        abort_unless($user && !$user->hasRole('admins'), 403);
+        $patient = $this->lockedPatient($patient, $lock);
         $this->journal->authorize($user, $patient);
         abort_unless($this->ready(), 503, 'Сначала выполните миграции настроек телемедицины.');
         $query = $this->journal->journalAppointments($user, $patient)
             ->whereKey($recordId)->where('appointment_format', 'telemedicine');
         if ($lock) $query->lockForUpdate();
-        return $query->firstOrFail();
+        $record = $query->firstOrFail();
+        abort_if($this->attachmentRevoked($record), 404);
+        return $record;
     }
 
     private function clinic(RegistryRecord $record): Clinic
     {
+        abort_if(PrivateTelemedicineSessions::requiresPrivateGate($record),409,'Используйте отдельный кабинет частной практики.');
         $id = (int) $record->getAttribute('clinic_id');
         abort_unless($id > 0, 409, 'У записи не определена клиника.');
         // The clinic comes only from the persisted, authorized appointment.
@@ -55,14 +78,18 @@ final class TelemedicineProviderSessionService
     /** Participation is narrower than management and never grants patient editing. */
     private function participationRecord($user, Patient $patient, int $recordId, bool $lock = false): RegistryRecord
     {
+        abort_unless($user && !$user->hasRole('admins'), 403);
+        $patient = $this->lockedPatient($patient, $lock);
         if ($this->journal->canManage($user, $patient)) return $this->scopedRecord($user, $patient, $recordId, $lock);
-        abort_unless($user && $user->hasRole('doctors') && $this->clinicalAccess->canRead($user, $patient), 403);
+        abort_unless($user->hasRole('doctors') && $this->clinicalAccess->canRead($user, $patient), 403);
         abort_unless($this->ready(), 503, 'Сначала выполните миграции настроек телемедицины.');
         $query = RegistryRecord::query()->withTrashed()->whereKey($recordId)
             ->where('patient_id', $patient->getKey())->where('appointment_format', 'telemedicine');
         if ($lock) $query->lockForUpdate();
         $record = $query->firstOrFail();
         abort_unless($this->isAssignedDoctor($user, $record), 403, 'Вы не назначены врачом этого приёма.');
+        // A different clinical context cannot authorize this visit after revocation.
+        abort_if($this->attachmentRevoked($record), 404);
         return $record;
     }
 
@@ -88,10 +115,14 @@ final class TelemedicineProviderSessionService
         ];
     }
 
-    private function closedReason(RegistryRecord $record, Clinic $clinic, ?object $session = null): ?string
+    private function closedReason(RegistryRecord $record, Clinic $clinic, ?object $session = null, bool $lock = false): ?string
     {
         if ($record->getAttribute('deleted_at') !== null) return 'Запись на приём отменена.';
         if ($record->getAttribute('appointment_format') !== 'telemedicine') return 'У записи изменён формат приёма.';
+        if (PatientClinicRevocation::invitationRevoked((int) $record->getKey())) {
+            return 'Приглашение отозвано. Для новой консультации необходима новая запись на приём.';
+        }
+        if ($this->attachmentRevoked($record)) return 'Прикрепление пациента к клинике прекращено. Подключение закрыто.';
         if (($clinic->getAttributes()['deleted_at'] ?? null) !== null) return 'Клиника недоступна.';
         if (!ClinicTelemedicineSettings::enabled($clinic)) return 'В клинике не включён формат «Телемедицина».';
         if (!Doctor::query()->whereKey($record->doctor_id)->where('clinic_id', $clinic->getKey())->exists()) {
@@ -103,6 +134,8 @@ final class TelemedicineProviderSessionService
             || (int) $session->doctor_id !== (int) $record->doctor_id)) {
             return 'У записи изменились участники или клиника. Старое приглашение больше не действует.';
         }
+        $restriction = LegacyTelemedicineClinicalAccess::restriction($record, $session, $lock);
+        if ($restriction !== null) return $restriction;
         if (DB::table('medical_visit_confirmations')->where('registry_record_id', $record->getKey())
             ->whereIn('outcome', ['held', 'not_held'])->exists()) {
             return 'Результат приёма уже подтверждён. Подключение закрыто.';
@@ -118,9 +151,9 @@ final class TelemedicineProviderSessionService
         return null;
     }
 
-    private function assertOpen(RegistryRecord $record, Clinic $clinic, ?object $session = null): void
+    private function assertOpen(RegistryRecord $record, Clinic $clinic, ?object $session = null, bool $lock = false): void
     {
-        $reason = $this->closedReason($record, $clinic, $session);
+        $reason = $this->closedReason($record, $clinic, $session, $lock);
         if ($reason !== null) $this->invalid($reason);
     }
 
@@ -140,7 +173,7 @@ final class TelemedicineProviderSessionService
             $record = $this->scopedRecord($user, $patient, $recordId, true);
             $clinic = $this->clinic($record);
             $existing = $this->sessionFor($record, true);
-            $this->assertOpen($record, $clinic, $existing);
+            $this->assertOpen($record, $clinic, $existing, true);
             // Repeated POST cannot silently change provider or create another remote meeting.
             if ($existing) return ['create_api' => false];
             $profile = ClinicTelemedicineSettings::profile($clinic);
@@ -169,9 +202,12 @@ final class TelemedicineProviderSessionService
             } catch (\InvalidArgumentException $e) {
                 $this->invalid($e->getMessage(), $mode === 'manual' ? 'manual_join_url' : 'telemedicine');
             }
+            $revision = LegacyTelemedicineClinicalAccess::currentSnapshot($record, true);
+            if ($revision === null) $this->invalid(LegacyTelemedicineClinicalAccess::UNAVAILABLE);
             $publicId = (string) Str::uuid();
             $sessionId = DB::table(self::TABLE)->insertGetId([
                 'public_id' => $publicId,
+                'clinical_hold_revision' => $revision,
                 'registry_record_id' => (int) $record->getKey(),
                 'patient_id' => (int) $record->patient_id,
                 'clinic_id' => (int) $clinic->getKey(),
@@ -198,10 +234,12 @@ final class TelemedicineProviderSessionService
         try {
             $remote = $this->transport->createTelemost($reservation['token']);
             DB::transaction(function () use ($reservation, $remote, $user, $patient, $recordId): void {
-                // Keep the appointment -> provider session lock order used by prepare/cancel.
+                // Keep the patient -> appointment -> provider session lock order.
                 $record = $this->scopedRecord($user, $patient, $recordId, true);
                 $session = $this->sessionFor($record, true);
                 if (!$session || (int) $session->id !== (int) $reservation['id'] || $session->status !== 'preparing') return;
+                // The external call may have outlived a hold/release; never publish its URL in that case.
+                $this->assertOpen($record, $this->clinic($record), $session, true);
                 $this->assertUniqueUrl($remote['join_url'], (int) $session->id);
                 DB::table(self::TABLE)->where('id', $session->id)->update([
                     'status' => 'ready', 'telemost_conference_id' => $remote['id'],
@@ -236,7 +274,7 @@ final class TelemedicineProviderSessionService
             $record = $this->scopedRecord($user, $patient, $recordId, true);
             $clinic = $this->clinic($record);
             $session = $this->sessionFor($record, true);
-            $this->assertOpen($record, $clinic, $session);
+            $this->assertOpen($record, $clinic, $session, true);
             if (!$session || $session->provider !== 'telemost') $this->invalid('Для записи не подготовлен сеанс Телемоста.');
             if ($session->status === 'ready') {
                 if (hash_equals((string) $session->join_url_hash, TelemedicineProviderTransport::telemostUrlHash($url))) return;
@@ -258,7 +296,13 @@ final class TelemedicineProviderSessionService
     private function queuePortalReadyNotification(RegistryRecord $record, int $sessionId): void
     {
         $patientId = (int) $record->patient_id;
-        $deliver = static function () use ($patientId, $sessionId): void {
+        $recordId = (int) $record->getKey();
+        $deliver = function () use ($patientId, $sessionId, $recordId): void {
+            $fresh = RegistryRecord::query()->whereKey($recordId)->first();
+            $session = DB::table(self::TABLE)->where('id', $sessionId)->where('status', 'ready')->first();
+            if (!$fresh || !$session || (int)$fresh->patient_id !== $patientId
+                || $this->attachmentRevoked($fresh)
+                || LegacyTelemedicineClinicalAccess::restriction($fresh, $session) !== null) return;
             app(\App\Services\PatientPortalEventNotifier::class)->notifyOnce(
                 $patientId,
                 'telemedicine:ready:' . $sessionId,
@@ -295,7 +339,7 @@ final class TelemedicineProviderSessionService
 
     private function isAssignedDoctor($user, RegistryRecord $record): bool
     {
-        return $user !== null && $user->hasRole('doctors') && Doctor::query()->whereKey($record->doctor_id)
+        return $user !== null && !$user->hasRole('admins') && $user->hasRole('doctors') && Doctor::query()->whereKey($record->doctor_id)
             ->where('clinic_id', $record->clinic_id)->where('user_id', $user->getKey())->exists();
     }
 
@@ -361,7 +405,7 @@ final class TelemedicineProviderSessionService
                 'Вход врача доступен назначенному на этот приём специалисту с правом чтения карты.');
             $clinic = $this->clinic($record);
             $session = $this->sessionFor($record, true);
-            $this->assertOpen($record, $clinic, $session);
+            $this->assertOpen($record, $clinic, $session, true);
             $window = $this->assertWithinWindow($record);
             $url = $this->joinUrl($record, $clinic, $session, 'doctor', $window);
             $this->event($record, 'provider_opened', $user, $session->provider, $session->public_id,
@@ -391,12 +435,19 @@ final class TelemedicineProviderSessionService
         abort_unless($this->ready(), 503, 'Подключение временно недоступно.');
         $session = DB::table(self::TABLE)->where('public_id', $publicId)->first();
         abort_unless($session && $session->status === 'ready', 404);
+        $patientId = (int) $session->patient_id;
+        if ($lock) {
+            abort_unless(DB::transactionLevel() > 0, 500);
+            Patient::query()->without('doctor')->whereKey($patientId)->lockForUpdate()->firstOrFail();
+        }
         $query = RegistryRecord::query()->withTrashed()->whereKey($session->registry_record_id);
         if ($lock) $query->lockForUpdate();
         $record = $query->firstOrFail();
         if ($lock) $session = $this->sessionFor($record, true);
+        abort_unless($session && $session->status === 'ready' && hash_equals((string)$session->public_id, $publicId)
+            && (int) $session->patient_id === $patientId && (int) $record->patient_id === $patientId, 404);
         $clinic = $this->clinic($record);
-        $this->assertOpen($record, $clinic, $session);
+        $this->assertOpen($record, $clinic, $session, $lock);
         $window = $this->window($record);
         abort_unless($window && $window['start'] === $expectedStart, 410,
             'Время приёма изменилось. Получите новое приглашение в клинике.');
@@ -445,10 +496,18 @@ final class TelemedicineProviderSessionService
     /** Extra server-to-server gate for NEW managed rooms; legacy journal behavior stays intact. */
     public function signalingAllowed(RegistryRecord $record, ?string $room, ?int $appointmentStart): bool
     {
-        if (!Schema::hasTable(self::TABLE)) return true;
-        $session = $this->sessionFor($record);
-        if (!$session) return true;
         try {
+            // Check the actual persisted visit, not a stale model passed by the caller.
+            $record = RegistryRecord::query()->withTrashed()->whereKey($record->getKey())->firstOrFail();
+            // This also covers old unmanaged rooms, which have no session snapshot.
+            if ($this->attachmentRevoked($record)) return false;
+            if (PrivateTelemedicineSessions::requiresPrivateGate($record,$room)) {
+                return app(PrivateTelemedicineSessions::class)->signalingAllowed($record,$room,$appointmentStart);
+            }
+            // Old unmanaged rooms were allowed without a provider snapshot. They must not bypass holds.
+            if (!Schema::hasTable(self::TABLE)) return false;
+            $session = $this->sessionFor($record);
+            if (!$session) return LegacyTelemedicineClinicalAccess::unmanagedAllowed($record);
             $clinic = $this->clinic($record);
             $window = $this->window($record);
             return $session->provider === 'webrtc' && $session->status === 'ready'
@@ -463,16 +522,18 @@ final class TelemedicineProviderSessionService
     public function decorate(Request $request, Patient $patient, array $context): array
     {
         $log = $context['telemedicineLog'] ?? null;
-        if (!$this->ready() || !$log || !$request->user()) return $context;
+        if (!$this->ready() || !$log || !$request->user() || $request->user()->hasRole('admins')) return $context;
         $canManage = $this->journal->canManage($request->user(), $patient);
         if (!$canManage && !$this->clinicalAccess->canRead($request->user(), $patient)) return $context;
         $ids = $log->getCollection()->pluck('id')->all();
         $query = $canManage ? $this->journal->journalAppointments($request->user(), $patient)
             : RegistryRecord::query()->where('patient_id', $patient->getKey())
                 ->whereIn('doctor_id', Doctor::query()->where('user_id', $request->user()->getKey())->select('id'));
+        $query = app(TelemedicineJournalAccess::class)->restrictJournalRead($request->user(), $query);
         $records = $query->whereKey($ids)->where('appointment_format', 'telemedicine')
             ->whereNull('deleted_at')->get()
-            ->filter(fn (RegistryRecord $record): bool => $canManage || $this->isAssignedDoctor($request->user(), $record))->keyBy('id');
+            ->filter(fn (RegistryRecord $record): bool => !$this->attachmentRevoked($record)
+                && ($canManage || $this->isAssignedDoctor($request->user(), $record)))->keyBy('id');
         $clinics = Clinic::query()->whereKey($records->pluck('clinic_id')->filter()->unique()->all())->get()->keyBy('id');
         $sessions = DB::table(self::TABLE)->whereIn('registry_record_id', $ids)->get([
             'registry_record_id', 'provider', 'status',

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Doctors;
 
 use App\Http\Controllers\Controller;
+use App\Services\ClinicSettingsEntry;
 use Illuminate\View\View;
 
 abstract class SettingsBaseController extends Controller
@@ -10,8 +11,9 @@ abstract class SettingsBaseController extends Controller
     protected function settingsLayoutData(): array
     {
         $doctor = auth()->user()?->doctor;
-        $isPrivatePractice = (bool) ($doctor && !$doctor->clinic_id);
-        $clinic = $doctor?->clinic;
+        $clinic = request()->attributes->get(ClinicSettingsEntry::REQUEST_CLINIC);
+        $isPrivatePractice = !$clinic && $doctor && !$doctor->clinic_id;
+        $clinic ??= $doctor?->clinic;
         $clinicType = (string) ($clinic?->clinic_type ?: 'outpatient');
         $isInpatient = !$isPrivatePractice && $clinicType === 'inpatient';
 

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Patient;
 use App\Models\RegistryRecord;
 use App\Support\HospitalPatientAccess;
+use App\Support\TelemedicineJournalAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -20,19 +21,21 @@ class MedicalVisitAuditService
         $query = RegistryRecord::query()->withTrashed()
             ->where('patient_id', $patient->getKey());
 
-        // Keep the same clinic/doctor visibility rules as MedicalCardController.
-        if (!$viewer || !$access->isDebugAdmin($viewer)) {
-            $doctor = $viewer?->doctor()->first();
-            if ($doctor?->clinic_id) {
-                $query->where('clinic_id', $doctor->clinic_id);
-            } elseif ($doctor) {
-                $query->where('doctor_id', $doctor->getKey());
-            } else {
-                $query->whereRaw('1 = 0');
-            }
+        // Platform administration and APP_DEBUG never grant visit-history access.
+        if (!$viewer || $viewer->hasRole('admins')) {
+            return $query->whereRaw('1 = 0');
+        }
+        $doctor = $viewer->doctor()->first();
+        if ($doctor?->clinic_id) {
+            $query->where('clinic_id', $doctor->clinic_id);
+        } elseif ($doctor) {
+            $query->where('doctor_id', $doctor->getKey());
+        } else {
+            $query->whereRaw('1 = 0');
         }
 
-        return $query;
+        // Deny-only filter on the actual visit, including historical rows.
+        return app(TelemedicineJournalAccess::class)->restrictJournalRead($viewer, $query);
     }
 
     /**

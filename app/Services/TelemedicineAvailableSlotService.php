@@ -64,6 +64,9 @@ final class TelemedicineAvailableSlotService
 
         $now = new DateTimeImmutable('now', $zone);
         $result = [];
+        $policy = app(DoctorAppointmentAvailability::class);
+        $clinicZone = new DateTimeZone($clinicTimezone);
+        $restrictions = [];
 
         for ($offset = 0; $offset < $days; $offset++) {
             $day = $base->modify('+' . $offset . ' days');
@@ -76,6 +79,7 @@ final class TelemedicineAvailableSlotService
             );
 
             $slots = [];
+            $restrictionMessage = null;
 
             foreach ($intervals as [$startMinute, $endMinute]) {
                 for (
@@ -91,6 +95,15 @@ final class TelemedicineAvailableSlotService
                     );
 
                     if ($local < $now) {
+                        continue;
+                    }
+                    // The calendar uses the doctor's clock, but the licence/site policy uses the clinic day.
+                    $clinicDate = $local->setTimezone($clinicZone)->format('Y-m-d');
+                    if (!array_key_exists($clinicDate, $restrictions)) {
+                        $restrictions[$clinicDate] = $policy->bookingRestriction($doctor, $clinicId, $local);
+                    }
+                    if ($restrictions[$clinicDate] !== null) {
+                        $restrictionMessage ??= $restrictions[$clinicDate];
                         continue;
                     }
 
@@ -123,7 +136,9 @@ final class TelemedicineAvailableSlotService
 
             $message = null;
 
-            if ($intervals === []) {
+            if ($slots === [] && $restrictionMessage !== null) {
+                $message = $restrictionMessage;
+            } elseif ($intervals === []) {
                 $message =
                     'В этот день у врача нет рабочей смены '
                     . 'в расписании.';
@@ -186,6 +201,12 @@ final class TelemedicineAvailableSlotService
                 'telemed_starts_at' =>
                     'Выберите будущее время записи.',
             ]);
+        }
+
+        $restriction = app(DoctorAppointmentAvailability::class)
+            ->bookingRestriction($doctor, $clinicId, $local, true);
+        if ($restriction !== null) {
+            throw ValidationException::withMessages(['telemed_starts_at' => $restriction]);
         }
 
         $intervals = $this->doctorWorkIntervals(

@@ -19,11 +19,9 @@ return new class extends Migration
                 ->constrained('clinics')
                 ->cascadeOnDelete();
 
-            $table->foreignId('building_id')
+            $table->unsignedBigInteger('building_id')
                 ->nullable()
-                ->comment('Корпус, в котором находится отделение')
-                ->constrained('hospital_buildings')
-                ->nullOnDelete();
+                ->comment('Корпус, в котором находится отделение');
 
             $table->foreignId('head_doctor_id')
                 ->nullable()

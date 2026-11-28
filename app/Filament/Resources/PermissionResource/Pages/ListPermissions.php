@@ -3,17 +3,22 @@
 namespace App\Filament\Resources\PermissionResource\Pages;
 
 use App\Filament\Resources\PermissionResource;
-use Filament\Actions;
 use Filament\Resources\Pages\ListRecords;
 
 class ListPermissions extends ListRecords
 {
     protected static string $resource = PermissionResource::class;
 
-    protected function getHeaderActions(): array
+    public function mount(): void
     {
-        return [
-            Actions\CreateAction::make(),
-        ];
+        abort_unless(PermissionResource::canViewAny(), 403);
+        parent::mount();
     }
+
+    public function hydrate(): void
+    {
+        abort_unless(PermissionResource::canViewAny(), 403);
+    }
+
+    protected function getHeaderActions(): array { return []; }
 }

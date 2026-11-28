@@ -3,7 +3,6 @@
 namespace App\Filament\Resources\DoctorResource\Pages;
 
 use App\Filament\Resources\DoctorResource;
-use Filament\Actions;
 use Filament\Resources\Pages\ListRecords;
 
 class ListDoctors extends ListRecords
@@ -12,10 +11,7 @@ class ListDoctors extends ListRecords
 
     protected function getHeaderActions(): array
     {
-        return [
-            Actions\CreateAction::make()
-                ->label('Добавить врача'),
-        ];
+        return [];
     }
 
     public function getTitle(): string
