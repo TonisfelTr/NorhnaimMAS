@@ -45,10 +45,10 @@
                         <div>
                             <dt>Место работы</dt>
                             <dd>
-                                @if($doctor->clinic->id != 0)
+                                @if($doctor->clinic?->id)
                                     <a href="{{ route('main.clinics.form', $doctor->clinic->id) }}">{{ $doctor->clinic->name }}</a>
                                 @else
-                                    {{ $doctor->clinic->name }}
+                                    {{ $doctor->clinic?->name ?? 'Не указано' }}
                                 @endif
                             </dd>
                         </div>
@@ -135,7 +135,7 @@
                 </section>
             @endif
 
-            @if(!$doctor->hasFeedback())
+            @if(auth()->check() && \Illuminate\Support\Facades\Route::has('main.doctors.form.feedback-create') && !$doctor->hasFeedback())
                 <section class="nh-detail-section">
                     <form class="nh-feedback-card" method="post" enctype="multipart/form-data" action="{{ route('main.doctors.form.feedback-create', $doctor->id) }}">
                         @csrf

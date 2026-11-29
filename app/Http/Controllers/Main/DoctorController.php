@@ -3,62 +3,105 @@
 namespace App\Http\Controllers\Main;
 
 use App\Http\Controllers\Controller;
-use App\Models\Clinic;
-use App\Models\ClinicFeedback;
-use App\Models\Doctor;
+use App\Models\Banned;
 use App\Models\DoctorFeedback;
+use App\Services\DirectoryReviewRating;
+use App\Services\DoctorWorkplaceMap;
+use App\Services\PublicDoctorDirectoryProfile;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 
 class DoctorController extends Controller
 {
-    public function index(int $doctor_id) {
-        $doctor = Doctor::query()->legacyDirectory()->findOrFail($doctor_id);
-        $dpTable = $doctor->priceList();
+    public function index(Request $request, int $doctor_id, PublicDoctorDirectoryProfile $profiles)
+    {
+        $doctor = $profiles->find($doctor_id);
+        $primaryClinic = null;
+        $details = $profiles->data($doctor, $primaryClinic);
+        $displayName = trim(implode(' ', array_filter([$doctor->surname, $doctor->name, $doctor->patronym]))) ?: 'Врач';
+        $experience = $doctor->experience_years === null && $doctor->experience_months === null
+            ? null : $doctor->experience;
+        $about = $this->publicText($doctor->about);
+        $map = app(DoctorWorkplaceMap::class)->forProfile($doctor, $primaryClinic, $details['address']);
+        $mapAddress = $map['address'];
+        $mapEmbedUrl = $map['url'];
 
-        $address = $doctor->address_job;
-        $apiKey = env('YANDEX_MAPS_API_KEY');
+        $ratingSummary = DirectoryReviewRating::fromFeedbacks($doctor->feedbacks());
+        $reviews = $doctor->feedbacks()->orderByDesc('id')->paginate(6, [
+            'id', 'mark', 'description', 'positive_feedback', 'negative_feedback', 'created_at',
+        ], 'reviews_page')->fragment('reviews')->through(function (DoctorFeedback $review): array {
+            $timestamp = $review->getRawOriginal('created_at');
+            return [
+                'mark' => in_array((string) $review->mark, ['1', '2', '3', '4', '5'], true) ? (int) $review->mark : null,
+                'date' => $timestamp ? \Illuminate\Support\Carbon::parse($timestamp)->format('d.m.Y') : null,
+                'positive' => $this->publicText($review->positive_feedback),
+                'negative' => $this->publicText($review->negative_feedback),
+                'text' => $this->publicText($review->description),
+            ];
+        });
+        $user = $request->user();
+        $alreadyReviewed = $user && $doctor->feedbacks()->where('user_id', $user->getKey())->exists();
+        $canReview = $user && !$alreadyReviewed && !Banned::isActiveFor($user->getKey());
 
-        $response = Http::get("https://geocode-maps.yandex.ru/1.x/", [
-            'apikey' => $apiKey,
-            'format' => 'json',
-            'geocode' => $address,
-        ]);
-
-        $responseData = $response->json();
-
-        if (!isset($responseData['response']['GeoObjectCollection']['featureMember'][0]['GeoObject'])) {
-            throw new \Exception('Не удалось получить координаты для адреса: ' . $address);
-        }
-
-        $geoObject = $responseData['response']['GeoObjectCollection']['featureMember'][0]['GeoObject'];
-        $coordinates = explode(' ', $geoObject['Point']['pos']);
-
-        $latitude = $coordinates[1];
-        $longitude = $coordinates[0];
-
-        $feedbacks = $doctor->feedbacks()->with('user')->paginate(10);
-
-        $totalFeedbacks = array_sum($doctor->feedbackMarksCount());
-        $feedbackMarks = array_reverse($doctor->feedbackMarksCount(), true);
-
-        return view('main.forms.doctor', compact('doctor', 'dpTable', 'latitude', 'longitude', 'totalFeedbacks', 'feedbackMarks', 'feedbacks'));
+        return view('main.forms.doctor-profile', $details + compact(
+            'doctor', 'displayName', 'experience', 'about', 'mapAddress', 'mapEmbedUrl',
+            'ratingSummary', 'reviews', 'alreadyReviewed', 'canReview'
+        ));
     }
 
-    public function feedback(Request $request, int $doctor_id) {
-        if (Doctor::query()->legacyDirectory()->findOrFail($doctor_id)->hasFeedback()) {
-            return redirect()->back()->withErrors('Нельзя оставить больше одного отзыва для клиник.');
+    public function storeDirectoryReview(Request $request, int $doctor_id, PublicDoctorDirectoryProfile $profiles)
+    {
+        $user = $request->user();
+        abort_unless($user && !Banned::isActiveFor($user->getKey()), 403);
+        $returnUrl = route('main.doctors.form', $doctor_id) . '#reviews';
+        $validator = Validator::make($request->only(['mark', 'positive_feedback', 'negative_feedback', 'description']), [
+            'mark' => ['required', 'integer', 'between:1,5'],
+            'positive_feedback' => ['nullable', 'string', 'max:255'],
+            'negative_feedback' => ['nullable', 'string', 'max:255'],
+            'description' => ['nullable', 'string', 'max:5000'],
+        ], [
+            'mark.required' => 'Выберите оценку врачу.',
+            'mark.integer' => 'Выберите целую оценку от 1 до 5.',
+            'mark.between' => 'Выберите оценку от 1 до 5.',
+            '*.string' => 'Введите текст.',
+            '*.max' => 'Допустимо не более :max символов.',
+        ]);
+        if ($validator->fails()) {
+            return redirect($returnUrl)->withErrors($validator, 'doctorReview')
+                ->withInput(array_filter($request->only(['mark', 'positive_feedback', 'negative_feedback', 'description']), 'is_scalar'));
         }
+        $data = $validator->validated();
+        $saved = DB::transaction(function () use ($profiles, $doctor_id, $user, $data): bool {
+            $doctor = $profiles->find($doctor_id, true);
+            if ($doctor->feedbacks()->where('user_id', $user->getKey())->exists()) {
+                return false;
+            }
+            $review = new DoctorFeedback();
+            $review->user_id = $user->getKey();
+            $review->mark = (int) $data['mark'];
+            $review->positive_feedback = $data['positive_feedback'] ?? null;
+            $review->negative_feedback = $data['negative_feedback'] ?? null;
+            $review->description = $data['description'] ?? null;
+            $doctor->feedbacks()->save($review);
+            return true;
+        });
 
-        $clinicFeedback = new DoctorFeedback();
-        $clinicFeedback->user_id = auth()->user()->id;
-        $clinicFeedback->doctor_id = $doctor_id;
-        $clinicFeedback->positive_feedback = $request->post('positive_feedback');
-        $clinicFeedback->negative_feedback = $request->post('negative_feedback');
-        $clinicFeedback->description = $request->post('description');
-        $clinicFeedback->mark = $request->post('mark');
-        $clinicFeedback->save();
+        if (!$saved) {
+            return redirect($returnUrl)->withErrors(['review' => 'Вы уже оставили отзыв об этом враче.'], 'doctorReview');
+        }
+        return redirect($returnUrl)->with('doctorReviewSuccess', 'Спасибо! Ваша оценка учтена.');
+    }
 
-        return redirect()->back()->with('success', 'Отзыв был успешно оставлен!');
+    public function feedback(Request $request, int $doctor_id, PublicDoctorDirectoryProfile $profiles)
+    {
+        return $this->storeDirectoryReview($request, $doctor_id, $profiles);
+    }
+
+    private function publicText(?string $value): string
+    {
+        $text = preg_replace('~<(script|style)\b[^>]*>.*?</\1\s*>~is', '', $value ?? '');
+        $text = preg_replace('~<br\b[^>]*>|</(?:p|div|li|blockquote)\s*>~i', "\n", $text);
+        return trim(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     }
 }

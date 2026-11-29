@@ -2837,7 +2837,7 @@
                                         </span>
                                         <span>
                                             <i class="bi bi-telephone"></i>
-                                            {{ $office['phone'] ? 'тел. ' . $office['phone'] : 'телефон не указан' }}
+                                            {{ $office['phone'] ? 'тел. ' . (\App\Support\DirectoryPhone::format($office['phone'])['number'] ?? '') : 'телефон не указан' }}
                                         </span>
                                         @if($office->cabinet_type === 'doctor')
                                             <span>
@@ -3454,9 +3454,10 @@
                             <label class="settings-label" for="officePhone">Телефон</label>
                             <input id="officePhone"
                                    name="phone"
-                                   type="text"
+                                   type="tel"
+                                   data-work-phone-input data-work-phone-limit="32"
                                    class="settings-control"
-                                   placeholder="2214"
+                                   placeholder="+7 (3833) 22-33-55"
                                    value="{{ old('phone') }}">
                         </div>
 
@@ -4342,6 +4343,7 @@
 @endsection
 
 @push('scripts')
+    <script src="{{ asset('assets/norhnaim-directory/work-phone.js') }}" data-area-codes="{{ json_encode(\App\Support\DirectoryPhone::AREA_CODES) }}"></script>
     <script>
         (() => {
             const search = document.getElementById('officeSearch');
@@ -6389,6 +6391,7 @@
                     number.value = button.dataset.officeNumber || '';
                     stage.value = button.dataset.officeStage || '';
                     phone.value = button.dataset.officePhone || '';
+                    phone.dispatchEvent(new Event('norhnaim:work-phone-loaded'));
                     status.value = button.dataset.officeStatus || 'active';
                     setCabinetType(button.dataset.officeType || 'doctor');
 
@@ -6450,6 +6453,7 @@
                 number.value = '';
                 stage.value = '';
                 phone.value = '';
+                phone.dispatchEvent(new Event('norhnaim:work-phone-loaded'));
                 status.value = 'active';
                 setCabinetType('doctor');
                 clearDoctorSelection();

@@ -162,7 +162,7 @@ Route::prefix('dictionary')->group(function (): void {
     });
 
     Route::prefix('doctors')->group(function (): void {
-        Route::get('/', [DoctorController::class, 'index'])->where('clinic_id', '\d+')->name('main.doctors.form');
+        Route::get('/{doctor_id}', [DoctorController::class, 'index'])->whereNumber('doctor_id')->name('main.doctors.form');
     });
 });
 
@@ -1259,6 +1259,10 @@ Route::prefix('laboratory')->name('laboratory.')->group(function (): void {
 });
 
 Route::middleware('auth')->group(function (): void {
+    Route::post('/dictionary/doctors/{doctor_id}/reviews', [\App\Http\Controllers\Main\DoctorController::class, 'storeDirectoryReview'])
+        ->whereNumber('doctor_id')->middleware('throttle:12,1')
+        ->name('directory.doctors.reviews.store');
+
     Route::prefix('organizations')->name('organizations.')->group(function (): void {
         Route::get('/', [OrganizationController::class, 'index'])
             ->name('index');

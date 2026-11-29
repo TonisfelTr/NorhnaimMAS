@@ -1036,6 +1036,8 @@
                                             <label for="profilePhone">Телефон</label>
                                             <input id="profilePhone"
                                                    type="tel"
+                                                   data-work-phone-input
+                                                   placeholder="+7 (983) 340 51-87"
                                                    name="phone"
                                                    class="form-control"
                                                    maxlength="255"
@@ -1583,6 +1585,7 @@
 @endsection
 
 @push('scripts')
+    <script src="{{ asset('assets/norhnaim-directory/work-phone.js') }}" data-area-codes="{{ json_encode(\App\Support\DirectoryPhone::AREA_CODES) }}"></script>
 <script>
 (() => {
     const frame = document.getElementById('doctorProfilePhotoFrame');
