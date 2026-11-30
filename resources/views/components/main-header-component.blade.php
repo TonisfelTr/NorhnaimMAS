@@ -82,7 +82,11 @@
                                 <li><a class="dropdown-item" href="{{ route('registration.status') }}">Статус регистрации</a></li>
                             @endif
                             @hasanyrole('admins|clinic_admin')
-                                <li><a class="dropdown-item" href="{{ route('registration.review.index') }}">Заявки сотрудников и врачей</a></li>
+                            <li>
+                                <a class="dropdown-item" href="{{ route('registration.review.index') }}">
+                                    <i class="bi bi-person-check me-2" aria-hidden="true"></i>Заявки сотрудников и врачей
+                                </a>
+                            </li>
                             @endhasanyrole
                             @can('adminpanel_see')
                                 <li>
@@ -102,7 +106,11 @@
                             </li>
                             @endrole
                             @if($generalSettingsClinicId = app(\App\Services\ClinicSettingsEntry::class)->clinicId(auth()->user()))
-                                <li><a class="dropdown-item" href="{{ route('doctors.settings.index', ['clinic_id' => $generalSettingsClinicId]) }}">Настройки клиники</a></li>
+                                <li>
+                                    <a class="dropdown-item" href="{{ route('doctors.settings.index', ['clinic_id' => $generalSettingsClinicId]) }}">
+                                        <i class="bi bi-sliders2-vertical me-2" aria-hidden="true"></i>Настройки клиники
+                                    </a>
+                                </li>
                             @endif
                             @role('patients')
                             <li>

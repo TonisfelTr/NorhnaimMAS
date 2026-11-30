@@ -28,7 +28,23 @@
         <link rel="apple-touch-icon" sizes="180x180" href="{{ asset('assets/images/home/favicon/apple-touch-icon.png') }}">
         <link rel="manifest" href="{{ asset('site.webmanifest') }}">
         <meta name="theme-color" content="#f5f3ee">
+        <style>
+            body {
+                min-height: 100vh;
+                min-height: 100dvh;
+                display: flex;
+                flex-direction: column;
+            }
 
+            body > main {
+                flex: 1 0 auto;
+            }
+
+            body > footer {
+                flex-shrink: 0;
+                margin-top: auto;
+            }
+        </style>
         @vite(['resources/sass/app.sass', 'resources/sass/components.sass'])
         @vite('resources/js/app.js')
 
