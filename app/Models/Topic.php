@@ -9,11 +9,30 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
-class Topic extends Model
+class Topic extends Model implements \Spatie\MediaLibrary\HasMedia
 {
-    use HasFactory;
+    use HasFactory, \Spatie\MediaLibrary\InteractsWithMedia;
 
     protected $guarded = [];
+
+    // nh-blog-spatie-cover-v1
+    public function registerMediaCollections(): void
+    {
+        $this->addMediaCollection('blog_cover')
+            ->useDisk('public')
+            ->singleFile()
+            ->acceptsMimeTypes(['image/jpeg', 'image/png', 'image/webp']);
+
+        // nh-blog-gallery-v1
+        $this->addMediaCollection('blog_gallery')
+            ->useDisk('public')
+            ->acceptsMimeTypes(['image/jpeg', 'image/png', 'image/webp']);
+
+        // nh-blog-inline-v1 — media referenced within the Markdown body
+        $this->addMediaCollection('blog_inline')
+            ->useDisk('public')
+            ->acceptsMimeTypes(['image/jpeg', 'image/png', 'image/webp']);
+    }
 
     public function topics_category(): BelongsTo {
         return $this->belongsTo(TopicsCategory::class);
@@ -21,6 +40,16 @@ class Topic extends Model
 
     public function hashtags(): HasMany {
         return $this->hasMany(TopicsHashtag::class);
+    }
+
+    public function comments(): HasMany
+    {
+        return $this->hasMany(TopicComment::class, 'topic_id');
+    }
+
+    public function ratings(): HasMany
+    {
+        return $this->hasMany(TopicRating::class, 'topic_id');
     }
 
     public function user(): BelongsTo {

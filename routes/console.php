@@ -29,3 +29,7 @@ Artisan::command('patient:remind-appointments', function () {
 \Illuminate\Support\Facades\Schedule::command('registry:monitor --notify')
     ->dailyAt('08:00')->withoutOverlapping(120)
     ->when(fn () => config('registration_registry.enabled') && config('registration_registry.monitoring_enabled'));
+
+\Illuminate\Support\Facades\Schedule::command('billing:reconcile')
+    ->everyFiveMinutes()->withoutOverlapping(30)
+    ->when(fn () => \App\Billing\YooKassaGateway::available());

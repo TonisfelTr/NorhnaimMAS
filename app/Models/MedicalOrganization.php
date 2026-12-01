@@ -27,7 +27,7 @@ class MedicalOrganization extends Model
 
     protected $table = 'medical_organizations';
 
-    protected $guarded = [];
+    protected $guarded = ['balance_rub'];
 
     protected $casts = [
         'submitted_at' => 'datetime',

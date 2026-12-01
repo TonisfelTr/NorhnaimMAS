@@ -20,6 +20,16 @@ final class RegistrationAccessMiddleware
         // Legacy accounts without a public registration request are unchanged.
         if (!$application) return $next($request);
         if ($application->status === 'approved' && $user->hasVerifiedEmail()) {
+            // NH_BALANCE_YOOKASSA_V1: finance routes only; no clinical permissions are granted.
+            if ($request->routeIs('balance.index', 'balance.topups.store', 'balance.topups.resume', 'balance.topups.refresh', 'balance.topups.status')
+                && in_array($application->request_type, \App\Billing\BalanceAccess::REGISTRATION_TYPES, true)) {
+                return $next($request);
+            }
+            // Public blog is safe for verified, approved users of any registration type.
+            // Blog write and ownership permissions remain enforced by BlogController.
+            if ($request->routeIs('main.blog', 'main.blog.*')) {
+                return $next($request);
+            }
             if (in_array($application->request_type, ['doctor', 'private_doctor'], true)
                 && $request->routeIs(...ClinicSettingsEntry::ROUTES)
                 && $user->hasRole('clinic_admin')) {

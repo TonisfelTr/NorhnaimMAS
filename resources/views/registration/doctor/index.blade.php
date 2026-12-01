@@ -4,6 +4,8 @@
 <style>.scope-form{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.scope-form select,.scope-form input{padding:8px;border:1px solid #c7d3d1;border-radius:7px;font:inherit;max-width:100%;min-width:120px}.workspace-table{width:100%;border-collapse:collapse;font-size:14px}.workspace-table th,.workspace-table td{text-align:left;border-bottom:1px solid #e4eaea;padding:9px 6px;vertical-align:top}.workspace-scroll{overflow-x:auto}.profile-name{font-size:18px;font-weight:600}.workspace-table th{color:#617271;font-weight:600}.workspace-sub{display:block;color:#617271;font-size:12px}</style>
 </head><body><main class="shell">
 <div class="brand">НОРХНЕЙМ / КАБИНЕТ ВРАЧА</div><h1>Рабочее место врача</h1>
+@if(\Illuminate\Support\Facades\Schema::hasTable('balance_topups') && \App\Billing\BalanceAccess::allows(auth()->user()))<p><a class="btn" href="{{ route('balance.index') }}">Баланс и платежи</a></p>@endif
+
 @if(\App\Services\DoctorClinicMembershipService::enabled())<p><a class="btn" href="{{ route('registration.memberships.index') }}">Дополнительные места работы</a></p>@endif
 <section class="panel">
     <div class="profile-name">{{ trim($doctor->surname.' '.$doctor->name.' '.$doctor->patronym) }}</div>

@@ -3,6 +3,8 @@
 <title>Частная практика — Норхнейм</title>@include('registration.styles')
 <style>.workspace-scroll{overflow-x:auto}.workspace-table{width:100%;border-collapse:collapse;font-size:14px}.workspace-table th,.workspace-table td{text-align:left;border-bottom:1px solid #e4eaea;padding:9px 6px;vertical-align:middle}.workspace-table input[type=time]{width:7.5rem;min-width:0}.workspace-table input[type=checkbox]{width:auto}.scope-form{display:flex;gap:12px;align-items:center;flex-wrap:wrap}</style></head><body><main class="shell">
 <div class="brand">НОРХНЕЙМ / ЧАСТНАЯ ПРАКТИКА</div><h1>Частная практика</h1>
+@if(\Illuminate\Support\Facades\Schema::hasTable('balance_topups') && \App\Billing\BalanceAccess::allows(auth()->user()))<p><a class="btn" href="{{ route('balance.index') }}">Баланс и платежи</a></p>@endif
+
 @if(session('success'))<p class="notice">{{ session('success') }}</p>@endif
 @if($errors->any())<div class="error">@foreach($errors->all() as $error)<div>{{ $error }}</div>@endforeach</div>@endif
 @if(\App\Services\DoctorClinicMembershipService::enabled())<p><a class="btn" href="{{ route('registration.memberships.index') }}">Дополнительные места работы</a></p>@endif

@@ -78,6 +78,9 @@
                         </a>
 
                         <ul class="dropdown-menu dropdown-menu-end nh-navbar__dropdown">
+                            @if(\Illuminate\Support\Facades\Schema::hasTable('balance_topups') && \App\Billing\BalanceAccess::allows(auth()->user()))
+                                <li><a class="dropdown-item" href="{{ route('balance.index') }}"><i class="bi bi-wallet2 me-2" aria-hidden="true"></i>Баланс</a></li>
+                            @endif
                             @if(\App\Models\RegistrationRequest::query()->where('user_id', auth()->id())->exists())
                                 <li><a class="dropdown-item" href="{{ route('registration.status') }}">Статус регистрации</a></li>
                             @endif

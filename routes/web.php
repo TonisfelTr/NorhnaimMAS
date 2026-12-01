@@ -144,6 +144,19 @@ use Spatie\Permission\Middleware\PermissionMiddleware;
 use Spatie\Permission\Middleware\RoleMiddleware;
 
 Route::get('/', MainIndexController::class)->name('main.index');
+Route::middleware(['auth'])->prefix('balance')->name('balance.')->group(function () {
+    Route::get('/', [\App\Http\Controllers\Billing\BalanceController::class, 'index'])->name('index');
+    Route::post('/topups', [\App\Http\Controllers\Billing\BalanceController::class, 'store'])->middleware('throttle:10,1')->name('topups.store');
+    Route::post('/topups/{topup}/resume', [\App\Http\Controllers\Billing\BalanceController::class, 'resume'])->whereUuid('topup')->middleware('throttle:20,1')->name('topups.resume');
+    Route::get('/topups/{topup}/status', [\App\Http\Controllers\Billing\BalanceController::class, 'status'])->whereUuid('topup')->middleware('throttle:40,1')->name('topups.status');
+    Route::post('/topups/{topup}/refresh', [\App\Http\Controllers\Billing\BalanceController::class, 'refresh'])->whereUuid('topup')->middleware('throttle:20,1')->name('topups.refresh');
+});
+// Only the provider callback is exempted from CSRF, never the authenticated forms.
+Route::post('/webhooks/yookassa', \App\Http\Controllers\Billing\YooKassaWebhookController::class)
+    ->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class, \Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class])
+    ->middleware('throttle:120,1')->name('billing.yookassa.webhook');
+// NH_BALANCE_YOOKASSA_V1_END
+
 Route::get('/medicines', MedicineController::class)->name('main.medicines');
 Route::get('/privacy-policy', MedicineController::class)->name('main.policy');
 Route::get('/feedback', FeedbackController::class)->name('main.feedback');
@@ -166,14 +179,32 @@ Route::prefix('dictionary')->group(function (): void {
     });
 });
 
-Route::prefix('blog')->group(function (): void {
+Route::prefix('blog')->middleware(\App\Http\Middleware\BlogSecurityHeaders::class)->group(function (): void {
     Route::get('/', [BlogController::class, 'list'])->name('main.blog');
 
-    Route::prefix('category')->group(function (): void {
-        Route::get('/{category_id}', [BlogController::class, 'list'])->name('main.blog.category');
+    Route::middleware('auth')->group(function (): void {
+        Route::get('/create', [BlogController::class, 'create'])->name('main.blog.create');
+        Route::post('/', [BlogController::class, 'store'])->middleware('throttle:5,1')->name('main.blog.store');
+        Route::get('/{topic_id}/edit', [BlogController::class, 'edit'])
+            ->whereNumber('topic_id')->name('main.blog.edit');
+        Route::put('/{topic_id}', [BlogController::class, 'update'])
+            ->whereNumber('topic_id')->middleware('throttle:10,1')->name('main.blog.update');
+        Route::delete('/{topic_id}', [BlogController::class, 'destroy'])
+            ->whereNumber('topic_id')->middleware('throttle:10,1')->name('main.blog.destroy');
+        Route::post('/{topic_id}/comments', [BlogController::class, 'comment'])
+            ->whereNumber('topic_id')->middleware('throttle:10,1')->name('main.blog.comments.store');
+        Route::post('/{topic_id}/ratings', [BlogController::class, 'rateTopic'])
+            ->whereNumber('topic_id')->middleware('throttle:30,1')->name('main.blog.ratings.store');
+        Route::post('/{topic_id}/comments/{comment}/vote', [BlogController::class, 'voteComment'])
+            ->whereNumber(['topic_id', 'comment'])->middleware('throttle:30,1')->name('main.blog.comments.vote');
+        Route::delete('/{topic_id}/comments/{comment}', [BlogController::class, 'destroyComment'])
+            ->whereNumber(['topic_id', 'comment'])->middleware('throttle:10,1')->name('main.blog.comments.destroy');
     });
 
-    Route::get('/{topic_id}', [BlogController::class, 'index'])->name('main.blog.topic');
+    Route::get('/category/{category_id}', [BlogController::class, 'list'])
+        ->whereNumber('category_id')->name('main.blog.category');
+    Route::get('/{topic_id}', [BlogController::class, 'index'])
+        ->whereNumber('topic_id')->name('main.blog.topic');
 });
 
 Route::prefix('articles')->group(function (): void {

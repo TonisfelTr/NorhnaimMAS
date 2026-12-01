@@ -331,6 +331,9 @@
                 <i class="doctor-sidebar__account-chevron bi bi-three-dots" aria-hidden="true"></i>
             </button>
             <ul class="dropdown-menu doctor-sidebar__dropdown" aria-labelledby="doctorSidebarAccount">
+                @if(\Illuminate\Support\Facades\Schema::hasTable('balance_topups') && \App\Billing\BalanceAccess::allows(auth()->user()))
+                    <li><a class="dropdown-item" href="{{ route('balance.index') }}"><i class="bi bi-wallet2" aria-hidden="true"></i>Баланс</a></li>
+                @endif
                 <li>
                     <a class="dropdown-item" href="{{ route('main.index') }}">
                         <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>

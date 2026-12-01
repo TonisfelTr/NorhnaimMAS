@@ -22,7 +22,7 @@ class User extends Authenticatable implements HasMedia, FilamentUser, HasAvatar
 {
     use HasRoles, HasFactory, Notifiable, SoftDeletes, InteractsWithMedia;
 
-    protected $guarded = [];
+    protected $guarded = ['balance'];
 
     protected $appends = ['name'];
 
@@ -56,21 +56,16 @@ class User extends Authenticatable implements HasMedia, FilamentUser, HasAvatar
         $this->attributes['login'] = $value;
     }
 
+    // NH_BALANCE_YOOKASSA_V1: use the current database value; do not cache money.
     public function getBalanceAttribute($value): string
     {
-        if (!Cache::has("users.{$this->id}.balance")) {
-            Cache::set("users.{$this->id}.balance", $value);
-        }
-
-        return number_format(Cache::get("users.{$this->id}.balance"), 2, thousands_separator: ' ');
+        return \App\Billing\Money::legacyDisplay($value);
     }
 
     public function setBalanceAttribute($value): string
     {
-        Cache::set("users.{$this->id}.balance", $value);
         $this->attributes['balance'] = $value;
-
-        return $value;
+        return (string) $value;
     }
 
     public function getNameAttribute(): string

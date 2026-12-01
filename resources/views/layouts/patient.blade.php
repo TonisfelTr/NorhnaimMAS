@@ -289,6 +289,9 @@
             </div>
 
             <div class="patient-sidebar__footer-actions">
+                @if(\Illuminate\Support\Facades\Schema::hasTable('balance_topups') && \App\Billing\BalanceAccess::allows(auth()->user()))
+                    <a href="{{ route('balance.index') }}"><i class="bi bi-wallet2" aria-hidden="true"></i>Баланс</a>
+                @endif
                 <a href="{{ route('main.index') }}">
                     <i class="bi bi-box-arrow-up-right"></i>
                     На сайт

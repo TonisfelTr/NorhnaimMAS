@@ -1,0 +1,63 @@
+/* Scoped to the public homepage access block. */
+#nh-plans.nh-access-v2{--nh-ap-ink:#193f35;--nh-ap-muted:#536c63;--nh-ap-line:#dce5df;--nh-ap-accent:#285a49;--nh-ap-bg:#f8f7f3;color:var(--nh-ap-ink);background:var(--nh-ap-bg);padding:clamp(48px,6vw,88px) 0;font-family:Manrope,system-ui,sans-serif;line-height:1.55}
+#nh-plans.nh-access-v2 *,#nh-plans.nh-access-v2 *::before,#nh-plans.nh-access-v2 *::after{box-sizing:border-box}
+#nh-plans.nh-access-v2 [hidden]{display:none!important}
+#nh-plans .nh-access-v2__head{display:grid;grid-template-columns:1.25fr 1fr;gap:32px;align-items:end;margin-bottom:32px}
+#nh-plans .nh-access-v2__kicker,#nh-plans .nh-access-v2__overline{color:#577a6b;font-weight:700;font-size:11px;letter-spacing:.11em;text-transform:uppercase;display:block}
+#nh-plans .nh-access-v2__head h2{color:var(--nh-ap-ink);font-size:clamp(31px,3.8vw,52px);font-weight:700;letter-spacing:-.048em;line-height:1.13;margin:12px 0 0;text-transform:none}
+#nh-plans .nh-access-v2__head p{font-size:15px;line-height:1.75;color:var(--nh-ap-muted);margin:0 0 3px;max-width:49ch}
+#nh-plans .nh-access-v2__switch{display:inline-flex;max-width:100%;padding:5px;gap:5px;background:#e8eee8;border:1px solid #dce5dc;border-radius:15px;margin-bottom:28px}
+#nh-plans .nh-access-v2__switch button{display:inline-flex;align-items:center;justify-content:center;gap:10px;border:0;border-radius:10px;min-height:48px;padding:12px 23px;font:inherit;font-weight:700;font-size:14px;color:#365b4c;background:transparent;cursor:pointer;line-height:1.35;transition:background .15s,color .15s}
+#nh-plans .nh-access-v2__switch button[aria-selected="true"]{background:#244e42;color:#fff;box-shadow:0 3px 8px #173a3020}
+#nh-plans .nh-access-v2__switch button[aria-selected="false"]:hover{background:#f7faf6}
+#nh-plans .nh-access-v2__switch button:focus-visible,#nh-plans a:focus-visible{outline:2px solid #196a53;outline-offset:3px}
+#nh-plans .nh-access-v2__intro{display:flex;align-items:baseline;justify-content:space-between;gap:24px;margin:0 0 18px}
+#nh-plans .nh-access-v2__intro h3{font-size:20px;letter-spacing:-.025em;font-weight:700;color:var(--nh-ap-ink);margin:0}
+#nh-plans .nh-access-v2__intro p{font-size:13px;color:var(--nh-ap-muted);margin:0;max-width:66ch;line-height:1.7}
+#nh-plans .nh-access-v2__grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:18px;align-items:stretch}
+#nh-plans .nh-access-v2__card{display:flex;flex-direction:column;min-width:0;background:#fff;border:1px solid var(--nh-ap-line);border-radius:24px;padding:clamp(20px,3vw,34px);box-shadow:0 8px 26px #183e3206}
+#nh-plans .nh-access-v2__card--soft{background:#edf3ee;border-color:#cddfd2}
+#nh-plans .nh-access-v2__identity{display:flex;align-items:center;gap:14px;margin-bottom:16px;min-width:0}
+#nh-plans .nh-access-v2__symbol{width:53px;height:53px;display:grid;place-items:center;flex:none;border:1px solid #dbe8dd;background:#eef5ef;color:#37664f;font-size:23px;border-radius:16px}
+#nh-plans .nh-access-v2__card--soft .nh-access-v2__symbol{background:#dcebe0;border-color:#cddfd2}
+#nh-plans .nh-access-v2__identity h4{font-size:clamp(22px,2.1vw,30px);color:var(--nh-ap-ink);font-weight:700;letter-spacing:-.04em;margin:4px 0 0;line-height:1.2}
+#nh-plans .nh-access-v2__description{font-size:14px;line-height:1.7;color:var(--nh-ap-muted);margin:0 0 22px;min-height:3.4em;overflow-wrap:anywhere}
+#nh-plans .nh-access-v2__price{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;color:var(--nh-ap-muted);margin:0 0 21px;font-size:13px}
+#nh-plans .nh-access-v2__price strong{color:var(--nh-ap-ink);font-size:clamp(32px,3.8vw,48px);font-weight:700;letter-spacing:-.06em;line-height:1.1;white-space:nowrap;font-variant-numeric:tabular-nums}
+#nh-plans .nh-access-v2__from{font-weight:700;font-size:17px}
+#nh-plans .nh-access-v2__rule{height:1px;background:#d7e3da;margin:0 0 18px}
+#nh-plans .nh-access-v2__card h5{font-size:13px;font-weight:700;color:#2d5042;margin:0 0 10px}
+#nh-plans .nh-access-v2__features{list-style:none;padding:0;margin:0 0 24px;display:grid;gap:12px;font-size:14px;color:#324e42;line-height:1.55}
+#nh-plans .nh-access-v2__features li{padding-left:26px;position:relative;margin:0}
+#nh-plans .nh-access-v2__features li::before{content:'✓';position:absolute;left:0;top:.15em;display:grid;place-items:center;border-radius:50%;width:17px;height:17px;background:#e1eee3;color:#275d43;font-size:11px;font-weight:700}
+#nh-plans .nh-access-v2__action{margin-top:auto}
+#nh-plans .nh-access-v2__button{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;min-height:52px;padding:13px 18px;color:#254d3f;border:1px solid #aebfb4;background:#fff;border-radius:12px;text-decoration:none;font-size:14px;font-weight:700;line-height:1.4;transition:background .15s}
+#nh-plans .nh-access-v2__button:hover{background:#f1f5ef;color:#173b2f}
+#nh-plans .nh-access-v2__button--solid{background:#244e42;border-color:#244e42;color:#fff}
+#nh-plans .nh-access-v2__button--solid:hover{background:#193e33;color:#fff}
+#nh-plans .nh-access-v2__note{display:flex;align-items:flex-start;gap:9px;color:#516c60;font-size:12px;line-height:1.7;margin:17px 0 0;padding:0 3px}
+#nh-plans .nh-access-v2__note i{flex:none;margin-top:1px}
+#nh-plans .nh-access-v2__disclosure{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:24px;padding:17px 20px;border:1px solid #dce5dd;border-radius:14px;color:#4f6b5c;background:#f0f3ed;font-size:12px;line-height:1.65}
+#nh-plans .nh-access-v2__disclosure strong{font-weight:700;color:#345a48}
+#nh-plans .nh-access-v2__disclosure a{color:#285744;font-weight:700;white-space:nowrap;text-decoration:underline;text-underline-offset:3px}
+#nh-plans [data-nh-access-panel]+[data-nh-access-panel]:not([hidden]){margin-top:32px}
+#nh-plans.nh-access-v2--ready [data-nh-access-panel]{margin-top:0!important}
+@media(max-width:900px){#nh-plans .nh-access-v2__head{grid-template-columns:1fr;gap:14px}#nh-plans .nh-access-v2__intro{display:block}#nh-plans .nh-access-v2__intro h3{margin-bottom:6px}}
+@media(max-width:640px){#nh-plans.nh-access-v2{padding:42px 0}#nh-plans .nh-access-v2__head{margin-bottom:22px}#nh-plans .nh-access-v2__switch{display:flex;width:100%;margin-bottom:22px}#nh-plans .nh-access-v2__switch button{flex:1;min-width:0;gap:6px;padding:10px 8px;font-size:12px;min-height:46px}#nh-plans .nh-access-v2__grid{grid-template-columns:1fr;gap:14px}#nh-plans .nh-access-v2__description{min-height:0}#nh-plans .nh-access-v2__disclosure{align-items:flex-start;flex-direction:column;gap:9px}#nh-plans .nh-access-v2__card{border-radius:19px}#nh-plans .nh-access-v2__overline{font-size:10px;letter-spacing:.07em}}
+@media(prefers-reduced-motion:reduce){#nh-plans *{transition:none!important}}
+
+/* A third patient tier and arbitrary catalogue additions wrap gracefully. */
+#nh-plans .nh-access-v2__grid--patients{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+#nh-plans .nh-access-v2__grid--patients .nh-access-v2__card{padding:clamp(18px,2.4vw,27px)}
+#nh-plans .nh-access-v2__grid--patients .nh-access-v2__identity{gap:10px;align-items:flex-start}
+#nh-plans .nh-access-v2__grid--patients .nh-access-v2__symbol{width:44px;height:44px;font-size:20px;border-radius:12px}
+#nh-plans .nh-access-v2__grid--patients .nh-access-v2__identity h4{font-size:clamp(20px,1.9vw,25px)}
+#nh-plans .nh-access-v2__grid--patients .nh-access-v2__price strong{font-size:clamp(31px,3.2vw,44px)}
+#nh-plans .nh-access-v2__identity-text{min-width:0;overflow-wrap:anywhere}
+#nh-plans .nh-access-v2__features li{overflow-wrap:anywhere}
+#nh-plans .nh-access-v2__features li.nh-access-v2__planned::before{content:'·';font-size:19px;color:#577568;background:#e8ede8;border:1px solid #d5e0d6;line-height:1}
+#nh-plans .nh-access-v2__planned-label{display:block;color:#567268;font-size:10px;line-height:1.35;font-weight:700;letter-spacing:.025em;margin-top:3px}
+#nh-plans .nh-access-v2__card-note{font-size:12px;line-height:1.55;color:#526c60;min-height:2em;margin:0 0 15px;overflow-wrap:anywhere}
+#nh-plans .nh-access-v2__empty{padding:24px;border:1px solid var(--nh-ap-line);background:#fff;border-radius:16px;margin:0;line-height:1.6}
+#nh-plans .nh-access-v2__empty a{color:var(--nh-ap-accent);font-weight:700}
+@media (max-width:640px){#nh-plans .nh-access-v2__grid--patients,#nh-plans .nh-access-v2__grid--professional{grid-template-columns:1fr}#nh-plans .nh-access-v2__card-note{min-height:0}#nh-plans .nh-access-v2__price strong{white-space:normal;overflow-wrap:anywhere}}
