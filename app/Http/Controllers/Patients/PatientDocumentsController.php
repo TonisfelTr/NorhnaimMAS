@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Patients;
 use App\Http\Controllers\Controller;
 use App\Models\MedicineDocument;
 use App\Models\Patient;
+use App\Support\PrivateMedicalDocumentPath;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -185,19 +186,23 @@ class PatientDocumentsController extends Controller
         $patient = $this->currentPatient($request);
         $record = $patient->documents()->whereKey($document)->firstOrFail();
 
-        $mime = $record->mime_type ?: Storage::disk('local')->mimeType($record->storage_path);
+        $path = PrivateMedicalDocumentPath::existing((string) $record->storage_path);
+        $mime = PrivateMedicalDocumentPath::inlineMime($path);
 
         if (!in_array($mime, ['application/pdf', 'image/jpeg', 'image/png'], true)) {
             return $this->downloadFile($record);
         }
 
-        $path = Storage::disk('local')->path($record->storage_path);
-        abort_unless(is_file($path), 404);
-
-        return response()->file($path, [
+        // Preserve BinaryFileResponse and byte-range support for PDF viewers.
+        return response()->file(Storage::disk('local')->path($path), [
             'Content-Type' => $mime,
             'X-Content-Type-Options' => 'nosniff',
-            'Content-Disposition' => 'inline; filename="' . $this->safeFilename($record) . '"',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'Referrer-Policy' => 'no-referrer',
+            'X-Robots-Tag' => 'noindex, nofollow',
+            'X-Frame-Options' => 'SAMEORIGIN',
+            'Content-Disposition' => 'inline; filename="document-' . (int) $record->getKey()
+                . '.' . strtolower(pathinfo($path, PATHINFO_EXTENSION)) . '"',
         ]);
     }
 
@@ -219,8 +224,17 @@ class PatientDocumentsController extends Controller
             ->firstOrFail();
 
         $path = $record->storage_path;
+        if ($path) {
+            $path = PrivateMedicalDocumentPath::relative((string) $path);
+            // Missing files need not prevent removal of an orphaned record;
+            // existing files must pass the same confinement check as downloads.
+            if (Storage::disk('local')->exists($path)) {
+                PrivateMedicalDocumentPath::existing($path);
+            } else {
+                $path = null;
+            }
+        }
         $record->delete();
-
         if ($path) {
             Storage::disk('local')->delete($path);
         }
@@ -232,12 +246,18 @@ class PatientDocumentsController extends Controller
 
     private function downloadFile(MedicineDocument $document)
     {
-        abort_unless(Storage::disk('local')->exists($document->storage_path), 404);
+        $path = PrivateMedicalDocumentPath::existing((string) $document->storage_path);
 
         return Storage::disk('local')->download(
-            $document->storage_path,
+            $path,
             $this->safeFilename($document),
-            ['X-Content-Type-Options' => 'nosniff']
+            [
+                'Content-Type' => 'application/octet-stream',
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'private, no-store, max-age=0',
+                'Referrer-Policy' => 'no-referrer',
+                'X-Robots-Tag' => 'noindex, nofollow',
+            ]
         );
     }
 

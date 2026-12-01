@@ -161,8 +161,12 @@ Route::get('/medicines', MedicineController::class)->name('main.medicines');
 Route::get('/privacy-policy', MedicineController::class)->name('main.policy');
 Route::get('/feedback', FeedbackController::class)->name('main.feedback');
 
-if (config('app.debug')) {
-    Route::get('/test-user', fn () => dd(auth()->user()));
+// NH_SECURITY_TRIAGE_20261201: no user-object dumps; runtime check also protects cached routes.
+if (app()->environment('local', 'testing') && config('app.debug') === true) {
+    Route::get('/test-user', function () {
+        abort_unless(app()->environment('local', 'testing') && config('app.debug') === true, 404);
+        return response()->json(['authenticated' => auth()->check()])->header('Cache-Control', 'no-store');
+    });
 }
 
 Route::prefix('dictionary')->group(function (): void {

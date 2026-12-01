@@ -6,7 +6,7 @@
         <meta property="og:url" content="{{ url()->current() }}">
         <meta name="twitter:url" content="{{ url()->current() }}">
 
-        @if(request('api_token'))
+        @if(app()->environment('local', 'testing') && config('app.debug') === true && is_string(request('api_token')) && filled(request('api_token')))
             <meta name="x-test-api-token" content="{{ request('api_token') }}">
             <script>
                 window.TEST_API = { token: document.querySelector('meta[name="x-test-api-token"]').content };

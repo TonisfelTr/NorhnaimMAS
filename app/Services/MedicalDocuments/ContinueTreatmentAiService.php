@@ -178,7 +178,6 @@ PROMPT;
             Log::warning('Continue treatment LLM request failed', [
                 'provider' => $provider,
                 'exception' => get_class($e),
-                'message' => $e->getMessage(),
             ]);
 
             return null;

@@ -11,22 +11,29 @@ import sys
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 P = Path(__file__).resolve().parents[1] / 'signaling'
 sys.path.insert(0, str(P))
-os.environ.setdefault('TELEMEDICINE_SIGNALING_SECRET', 'aa' * 32)
-os.environ.setdefault('TELEMEDICINE_TURN_SECRET', 'b' * 64)
-os.environ.pop('TELEMEDICINE_AUDIT_SECRET', None)  # Avoid requesting real Laravel from tests
+TEST_SIGNING_SECRET = 'aa' * 32
+TEST_TURN_SECRET = 'b' * 64
 from tokens import issue, verify, TokenError
-import server
+# Import with synthetic credentials and no external audit destination.
+# The explicit loopback fixture below is used only while HttpTests run.
+with patch.dict(os.environ, {'TELEMEDICINE_SIGNALING_SECRET': TEST_SIGNING_SECRET,
+                            'TELEMEDICINE_TURN_SECRET': TEST_TURN_SECRET,
+                            'TELEMEDICINE_AUDIT_URL': '',
+                            'TELEMEDICINE_AUDIT_SECRET': 'fixture-journal-' * 4,
+                            'TELEMEDICINE_APPOINTMENT_GUARD_URL': ''}):
+    import server
 from audit import AuditEmitter
 
 
 class TokenTests(unittest.TestCase):
     def test_scheduled_claim_is_signed(self):
-        secret = bytes.fromhex(os.environ['TELEMEDICINE_SIGNALING_SECRET'])
+        secret = bytes.fromhex(TEST_SIGNING_SECRET)
         token = issue(secret, secrets.token_urlsafe(20), 'doctor', registry_record_id=71)
         self.assertEqual(verify(secret, token)['registry_record_id'], 71)
         self.assertNotIn('patient', verify(secret, token))
@@ -68,23 +75,92 @@ class StoreTests(unittest.TestCase):
             self.store.join(self.room, 'patient', 'other-session', 1)
 
 
+class JournalFixtureHandler(BaseHTTPRequestHandler):
+    """Test-only Laravel substitute: verifies the actual signed guard request."""
+    secret = 'fixture-journal-' * 4
+    calls = []
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, value=None):
+        raw = json.dumps(value).encode('utf-8') if value is not None else b''
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_POST(self):
+        if self.path not in ('/journal/authorize', '/audit'):
+            self.reply(404, {}); return
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+            if not 0 < size <= 16384:
+                self.reply(400, {}); return
+            raw = self.rfile.read(size)
+            stamp = self.headers.get('X-Telemedicine-Timestamp', '')
+            if abs(int(stamp) - int(time.time())) > 60:
+                self.reply(401, {}); return
+            prefix = ('telemedicine-journal-v1\n' if self.path == '/journal/authorize' else '')
+            expected = 'sha256=' + hmac.new(self.secret.encode(),
+                (prefix + stamp + '.').encode() + raw, hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(self.headers.get('X-Telemedicine-Signature', ''), expected):
+                self.reply(401, {}); return
+            payload = json.loads(raw)
+            if self.path == '/audit':
+                self.reply(201); return
+            if (not isinstance(payload, dict) or set(payload) != {'audience', 'registry_record_id'}
+                    or payload['audience'] != 'telemedicine-journal-v1'
+                    or type(payload['registry_record_id']) is not int):
+                self.reply(400, {}); return
+            record = payload['registry_record_id']
+            type(self).calls.append(record)
+            if record == 1013:
+                self.reply(503, {}); return
+            self.reply(200, {'allowed': record == 1011})
+        except (ValueError, TypeError, OSError):
+            self.reply(400, {})
+
+
 class HttpTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        JournalFixtureHandler.calls = []
+        gate = ThreadingHTTPServer(('127.0.0.1', 0), JournalFixtureHandler)
+        gate_thread = threading.Thread(target=gate.serve_forever, daemon=True)
+        gate_thread.start()
+        cls.addClassCleanup(cls.stop_http, gate, gate_thread)
+        base = f'http://127.0.0.1:{gate.server_port}'
+        env = patch.dict(os.environ, {
+            'TELEMEDICINE_APPOINTMENT_GUARD_URL': base + '/journal/authorize',
+            'TELEMEDICINE_AUDIT_URL': base + '/audit',
+            'TELEMEDICINE_AUDIT_SECRET': JournalFixtureHandler.secret,
+            'no_proxy': '*', 'NO_PROXY': '*',
+        })
+        env.start(); cls.addClassCleanup(env.stop)
+        sink = AuditEmitter(base + '/audit', JournalFixtureHandler.secret, allow_loopback_for_tests=True)
+        previous = server.AUDIT
+        server.AUDIT = sink
+        cls.addClassCleanup(sink.close)
+        cls.addClassCleanup(setattr, server, 'AUDIT', previous)
         cls.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
         cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
+        cls.addClassCleanup(cls.stop_http, cls.httpd, cls.thread)
         cls.url = f'http://127.0.0.1:{cls.httpd.server_port}'
-        cls.room = secrets.token_urlsafe(20)
-        cls.key = bytes.fromhex(os.environ['TELEMEDICINE_SIGNALING_SECRET'])
+        cls.key = bytes.fromhex(TEST_SIGNING_SECRET)
+
+    @staticmethod
+    def stop_http(httpd, thread):
+        httpd.shutdown(); httpd.server_close(); thread.join(timeout=3)
+
+    def setUp(self):
+        self.__class__.room = secrets.token_urlsafe(20)
 
     @classmethod
-    def tearDownClass(cls):
-        cls.httpd.shutdown(); cls.httpd.server_close(); cls.thread.join(timeout=3)
-
-    @classmethod
-    def request(cls, endpoint, role='doctor', method='GET', session=None, payload=None):
-        token = issue(cls.key, cls.room, role, registry_record_id=1011)
+    def request(cls, endpoint, role='doctor', method='GET', session=None, payload=None, registry_record_id=1011):
+        token = issue(cls.key, cls.room, role, registry_record_id=registry_record_id)
         headers = {'Authorization': 'Bearer ' + token}
         if session: headers['X-Telemedicine-Session'] = session
         body = json.dumps(payload).encode('utf-8') if payload is not None else None
@@ -97,8 +173,10 @@ class HttpTests(unittest.TestCase):
             return err.code, json.load(err)
 
     def test_join_media_leave_with_session(self):
+        before = JournalFixtureHandler.calls.count(1011)
         status, doctor = self.request('/api/join', method='POST', payload={})
         self.assertEqual(status, 200)
+        self.assertGreater(JournalFixtureHandler.calls.count(1011), before)
         self.assertTrue(doctor['session'])
         status, _ = self.request('/api/join', method='POST', payload={})
         self.assertEqual(status, 403)
@@ -114,6 +192,21 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         status, _ = self.request('/api/leave', method='POST', session=doctor['session'], payload={})
         self.assertEqual(status, 200)
+
+
+    def test_scheduled_join_denied_by_journal(self):
+        before = JournalFixtureHandler.calls.count(1012)
+        status, result = self.request('/api/join', method='POST', payload={}, registry_record_id=1012)
+        self.assertIn(status, (401, 403))
+        self.assertFalse(result.get('session'))
+        self.assertGreater(JournalFixtureHandler.calls.count(1012), before)
+
+    def test_scheduled_join_fails_closed_when_journal_unavailable(self):
+        before = JournalFixtureHandler.calls.count(1013)
+        status, result = self.request('/api/join', method='POST', payload={}, registry_record_id=1013)
+        self.assertIn(status, (401, 403))
+        self.assertFalse(result.get('session'))
+        self.assertGreater(JournalFixtureHandler.calls.count(1013), before)
 
 
 class CaptureAuditHandler(BaseHTTPRequestHandler):
@@ -137,7 +230,7 @@ class SinkTests(unittest.TestCase):
         httpd = ThreadingHTTPServer(('127.0.0.1', 0), CaptureAuditHandler)
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
-        sink = AuditEmitter(f'http://127.0.0.1:{httpd.server_port}/audit', CaptureAuditHandler.secret)
+        sink = AuditEmitter(f'http://127.0.0.1:{httpd.server_port}/audit', CaptureAuditHandler.secret, allow_loopback_for_tests=True)
         previous = server.AUDIT
         server.AUDIT = sink
         try:
@@ -167,7 +260,7 @@ class SinkTests(unittest.TestCase):
         worker = threading.Thread(target=httpd.serve_forever, daemon=True)
         worker.start()
         sink = AuditEmitter(f'http://127.0.0.1:{httpd.server_port}/audit', CaptureAuditHandler.secret,
-                            heartbeat_seconds=30)
+                            heartbeat_seconds=30, allow_loopback_for_tests=True)
         sink.emit(123, 'room_' + secrets.token_urlsafe(20), 'participant_joined', 'doctor')
         deadline = time.time() + 5
         while len(CaptureAuditHandler.messages) < 2 and time.time() < deadline:

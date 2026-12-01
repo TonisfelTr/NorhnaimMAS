@@ -235,4 +235,54 @@ final class BalanceYooKassaTest extends TestCase
         $this->assertFalse(BalanceTopupResource::canEdit(new BalanceTopup()));
         $this->assertFalse(BalanceTopupResource::canDelete(new BalanceTopup()));
     }
+
+    public function test_late_payment_credits_original_organization_after_finance_membership_revocation(): void
+    {
+        $actor = $this->actor();
+        $org = MedicalOrganization::query()->create(['organization_type'=>'legal_entity','name'=>'Billing test '.Str::random(8),'status'=>'active']);
+        $membership = OrganizationMembership::query()->create(['medical_organization_id'=>$org->id,'user_id'=>$actor->id,'role'=>'accountant','status'=>'active','accepted_at'=>now()]);
+        $this->actingAs($actor); $id = $this->prepare();
+        $this->pay($id, ['organization_id'=>$org->id])->assertStatus(303);
+        $membership->update(['status'=>OrganizationMembership::STATUS_ENDED]);
+        foreach (['status', 'refresh', 'resume'] as $action) {
+            $url = route('balance.topups.'.$action, ['topup'=>$id,'organization_id'=>$org->id]);
+            ($action === 'status' ? $this->getJson($url) : $this->postJson($url))->assertNotFound();
+        }
+        $this->succeed(); $this->notify()->assertOk(); $this->notify()->assertOk();
+        $this->assertSame('500.25', (string) DB::table('medical_organizations')->where('id',$org->id)->value('balance_rub'));
+        $this->assertSame('0.00', $this->balance($actor));
+        $this->assertSame(1, DB::table('organization_balance_transactions')->where('balance_topup_id',$id)->count());
+    }
+
+    public function test_refund_wrong_payment_and_excess_total_are_rejected_atomically(): void
+    {
+        $user = $this->actor(); $this->actingAs($user); $id = $this->prepare();
+        $this->pay($id)->assertStatus(303); $this->succeed(); $this->notify()->assertOk();
+        $payment = $this->remote['id'];
+        $this->refund = ['id'=>(string)Str::uuid(),'payment_id'=>(string)Str::uuid(),'status'=>'succeeded','amount'=>['value'=>'200.00','currency'=>'RUB']];
+        $payload = ['type'=>'notification','event'=>'refund.succeeded','object'=>['id'=>$this->refund['id'],'payment_id'=>$payment]];
+        $this->postJson(route('billing.yookassa.webhook'), $payload)->assertStatus(422);
+        $this->assertSame('500.25', $this->balance($user));
+        $this->refund['payment_id'] = $payment;
+        $this->postJson(route('billing.yookassa.webhook'), $payload)->assertOk();
+        $this->refund['id'] = (string)Str::uuid(); $this->refund['amount']['value'] = '300.26';
+        $payload['object']['id'] = $this->refund['id'];
+        $this->postJson(route('billing.yookassa.webhook'), $payload)->assertStatus(422);
+        $this->assertSame('300.25', $this->balance($user));
+        $this->assertSame(20000, BalanceTopup::findOrFail($id)->refunded_minor);
+        $this->assertSame(2, DB::table('balance_transactions')->where('balance_topup_id',$id)->count());
+        $this->assertDatabaseMissing('balance_topup_refunds', ['provider_refund_id'=>$this->refund['id']]);
+    }
+
+    public function test_out_of_order_verified_status_cannot_reverse_final_credit(): void
+    {
+        $user = $this->actor(); $this->actingAs($user); $id = $this->prepare();
+        $this->pay($id)->assertStatus(303); $this->succeed(); $this->notify()->assertOk();
+        $this->remote['status'] = 'pending'; $this->remote['paid'] = false;
+        $this->notify('payment.canceled')->assertOk();
+        $this->succeed(); $this->notify()->assertOk();
+        $this->assertSame('500.25', $this->balance($user));
+        $this->assertSame('succeeded', BalanceTopup::findOrFail($id)->status);
+        $this->assertSame(1, DB::table('balance_transactions')->where('balance_topup_id',$id)->count());
+    }
 }

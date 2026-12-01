@@ -903,27 +903,13 @@ class AjaxController extends Controller
                     ]);
                 }
 
-                logger()->warning(
-                    'DaData address request failed',
-                    [
-                        'status' =>
-                            $response->status(),
-                        'body' =>
-                            mb_substr(
-                                $response->body(),
-                                0,
-                                500
-                            ),
-                    ]
-                );
+                logger()->warning('DaData address request failed', [
+                    'status' => $response->status(),
+                ]);
             } catch (\Throwable $exception) {
-                logger()->warning(
-                    'DaData address request exception',
-                    [
-                        'message' =>
-                            $exception->getMessage(),
-                    ]
-                );
+                logger()->warning('DaData address request exception', [
+                    'exception_type' => get_class($exception),
+                ]);
             }
         } else {
             logger()->warning(

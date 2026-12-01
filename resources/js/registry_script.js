@@ -1,37 +1,28 @@
 import flatpickr from "flatpickr";
 import "flatpickr/dist/flatpickr.min.css";
-import $ from "jquery";
-import "selectize";
+import TomSelect from "tom-select";
+import "tom-select/dist/css/tom-select.bootstrap5.css";
 import { Modal } from "bootstrap"; // Импортируем модуль для модальных окон
 
 document.addEventListener("DOMContentLoaded", () => {
-    const doctorField = $("#doctor-field");
-    const patientField = $("#patient-field");
+    const doctorField = document.getElementById("doctor-field");
+    const patientField = document.getElementById("patient-field");
     const datetimeField = document.getElementById("for_datetime");
     const modal = document.getElementById("time-unavailable-modal");
-    const form = document.querySelector("form");
+    const form = datetimeField?.closest("form");
+    if (!doctorField || !patientField || !datetimeField || !form || !modal) return;
 
-    // Инициализация selectize для выбора врача
-    doctorField.selectize({
-        create: false,
-        sortField: "text",
-        onChange: () => {
-            console.log("Выбран доктор:", doctorField[0].value);
-        },
-    });
-
-    patientField.selectize({
-        create: false,
-        sortField: "text",
-        onChange: () => {
-            console.log("Выбран пациент:", patientField[0].value);
+    // Search existing options only; do not create doctor or patient IDs.
+    for (const field of [doctorField, patientField]) {
+        if (!field.tomselect) {
+            new TomSelect(field, {
+                create: false,
+                sortField: {field: "text", direction: "asc"},
+            });
         }
-    })
+    }
 
-    // Функция для получения текущего значения врача
-    const getDoctorId = () => {
-        return doctorField[0]?.value || null;
-    };
+    const getDoctorId = () => doctorField.value || null;
 
     // Инициализация flatpickr для выбора даты и времени
     const sessionPicker = flatpickr(datetimeField, {
@@ -46,7 +37,7 @@ document.addEventListener("DOMContentLoaded", () => {
         onClose: async (selectedDates, dateStr) => {
             const doctorId = getDoctorId();
 
-            if (!doctorId) {
+            if (!doctorId || !dateStr) {
                 console.warn("Доктор не выбран.");
                 return;
             }
@@ -64,7 +55,8 @@ document.addEventListener("DOMContentLoaded", () => {
     // Функция проверки доступности времени
     const checkAvailability = async (doctorId, datetime) => {
         try {
-            const response = await fetch(`/admin/dictionary/check-availability?doctor_id=${doctorId}&for_datetime=${datetime}`);
+            const params = new URLSearchParams({doctor_id: doctorId, for_datetime: datetime});
+            const response = await fetch(`/admin/dictionary/check-availability?${params}`);
             if (!response.ok) {
                 throw new Error("Ошибка сети");
             }

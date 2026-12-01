@@ -9,7 +9,7 @@
         .badge.text-bg-success{background:#198754;color:#fff}
         .badge.text-bg-warning{background:#f6c343;color:#000}
         .badge.text-bg-info{background:#0dcaf0;color:#000}
-        /* SunEditor вывод */
+        /* Оформление сохранённого анамнеза */
         .sun-output{line-height:1.6}
         .sun-output p{margin-bottom:.8rem}
         .sun-output ul,.sun-output ol{padding-left:1.25rem;margin-bottom:.8rem}
@@ -68,7 +68,7 @@
                     <div class="card-body">
                         @php $html = $anamnesis->text ?? ''; @endphp
                         @if($html)
-                            <div class="sun-output">{!! trim($html) !!}</div>
+                            <div class="sun-output">{!! \App\Support\SafeClinicalHtml::render((string) $html) !!}</div>
                         @else
                             <div class="text-muted">Текст отсутствует.</div>
                         @endif

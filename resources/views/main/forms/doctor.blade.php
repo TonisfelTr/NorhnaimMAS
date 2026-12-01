@@ -3,7 +3,6 @@
 @section('body_class', 'nh-public-page nh-doctor-page nh-detail-page')
 @section('assets')
     <script src="https://api-maps.yandex.ru/2.1/?apikey={{ config('yandex.yandex_key') }}&lang=ru_RU" type="text/javascript"></script>
-    <script src="https://cdn.tiny.cloud/1/50lnun2el7cthnznyggpogomkmz8m7e51t8s7rkiuos53fjm/tinymce/7/tinymce.min.js" referrerpolicy="origin"></script>
 @endsection
 
 @section('page_header')
@@ -53,7 +52,7 @@
                             </dd>
                         </div>
                     </dl>
-                    <div class="nh-prose nh-prose--compact">{!! $doctor->about !!}</div>
+                    <div class="nh-prose nh-prose--compact">{!! \App\Support\SafeClinicalHtml::render((string) $doctor->about) !!}</div>
                 </article>
             </div>
 
@@ -125,7 +124,7 @@
                                         <div><span>Не понравилось</span><p>{{ $feedback->negative_feedback }}</p></div>
                                     @endif
                                     @if ($feedback->description)
-                                        <div class="nh-review-card__text">{!! $feedback->description !!}</div>
+                                        <div class="nh-review-card__text">{!! \App\Support\SafeClinicalHtml::render((string) $feedback->description) !!}</div>
                                     @endif
                                 </article>
                             @endforeach
@@ -150,7 +149,7 @@
                         <div class="nh-form">
                             <textarea class="form-control" name="positive_feedback" placeholder="Что Вам понравилось?"></textarea>
                             <textarea class="form-control" name="negative_feedback" placeholder="Что можно улучшить?"></textarea>
-                            <textarea class="form-control" name="description" id="description" placeholder="Ваш отзыв"></textarea>
+                            <textarea class="form-control" name="description" id="description" rows="6" placeholder="Ваш отзыв"></textarea>
                             <button class="nh-public-button nh-public-button--primary" type="submit"><i class="bi bi-send"></i> Отправить отзыв</button>
                         </div>
                     </form>
@@ -178,8 +177,8 @@
             myMap.behaviors.disable(['rightMouseButtonMagnifier']);
 
             var myPlacemark = new ymaps.Placemark([{{ $latitude }}, {{ $longitude }}], {
-                hintContent: `{!! nl2br(e($doctor->address_job)) !!}`,
-                balloonContent: `{!! nl2br(e($doctor->address_job)) !!}`
+                hintContent: @js(nl2br(e($doctor->address_job))),
+                balloonContent: @js(nl2br(e($doctor->address_job)))
             });
 
             myMap.geoObjects.add(myPlacemark);
@@ -207,14 +206,5 @@
             });
         });
 
-        tinymce.init({
-            selector: '#description',
-            plugins: 'advlist autolink lists link image charmap print preview anchor searchreplace visualblocks code fullscreen insertdatetime media table code help wordcount',
-            toolbar: 'undo redo | formatselect | bold italic backcolor | alignleft aligncenter alignright alignjustify | bullist numlist outdent indent | removeformat | help',
-            height: 400,
-            menubar: false,
-            language: 'ru',
-            language_url: '/assets/js/tinymce/langs/ru.js'
-        });
     </script>
 @endsection

@@ -240,7 +240,6 @@ PROMPT;
         } catch (\Throwable $e) {
             Log::warning('Anamnesis structuring failed', [
                 'exception' => get_class($e),
-                'message' => $e->getMessage(),
             ]);
             return null;
         }

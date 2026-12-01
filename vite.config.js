@@ -38,7 +38,6 @@ export default defineConfig({
                 'resources/js/app.js',
                 'resources/js/hospital-rooms.js',
                 'resources/js/admin_app.js',
-                'resources/js/selectize.js',
                 'resources/js/mass_delete.js',
                 'resources/js/registry_script.js',
                 'resources/js/medical_card.js',

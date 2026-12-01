@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    @if(request('api_token'))
+    @if(app()->environment('local', 'testing') && config('app.debug') === true && is_string(request('api_token')) && filled(request('api_token')))
         <meta name="x-test-api-token" content="{{ request('api_token') }}">
         <script>
             window.TEST_API = { token: document.querySelector('meta[name="x-test-api-token"]').content };

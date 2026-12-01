@@ -145,7 +145,18 @@ class InstrumentalResearchController extends Controller
         $this->ensureBelongsToPatient($patient, $instrumentalResearch);
         $this->ensureMediaBelongsToResearch($instrumentalResearch, $media);
 
-        return $media->toInlineResponse($request);
+        // Only known document/image MIME types may be displayed inline.
+        $response = $media->toInlineResponse($request);
+        if (!in_array($media->mime_type, ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'], true)) {
+            $extension = in_array($media->mime_type, ['application/zip', 'application/x-zip-compressed'], true) ? 'zip' : 'bin';
+            $response->headers->set('Content-Type', 'application/octet-stream');
+            $response->headers->set('Content-Disposition', 'attachment; filename="result-' . (int) $media->id . '.' . $extension . '"');
+        }
+        $response->headers->set('Cache-Control', 'private, no-store, max-age=0');
+        $response->headers->set('X-Content-Type-Options', 'nosniff');
+        $response->headers->set('Referrer-Policy', 'no-referrer');
+        $response->headers->set('X-Robots-Tag', 'noindex, nofollow');
+        return $response;
     }
 
     /**
@@ -171,7 +182,8 @@ class InstrumentalResearchController extends Controller
         abort_unless(
             (int) $media->model_id === (int) $instrumentalResearch->id
             && (string) $media->model_type
-            === (string) $instrumentalResearch->getMorphClass(),
+            === (string) $instrumentalResearch->getMorphClass()
+            && $media->collection_name === InstrumentalResearch::MEDIA_COLLECTION_RESULTS,
             404
         );
     }

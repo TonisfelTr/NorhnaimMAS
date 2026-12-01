@@ -7,6 +7,7 @@ use App\Http\Requests\DeleteDocumentRequest;
 use App\Http\Requests\DocumentUploadRequest;
 use App\Models\MedicineDocument;
 use App\Models\Patient;
+use App\Support\PrivateMedicalDocumentPath;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -26,13 +27,18 @@ class DocumentController extends Controller
         }
 
         $doctor = $request->user()->doctor()->firstOrFail();
-        $extension = $file->getClientOriginalExtension();
+        $extension = $file->guessExtension();
+        abort_unless(in_array($extension, ['doc', 'docx', 'pdf', 'txt'], true), 422, 'Недопустимый формат документа.');
 
         $fileName = 'P' . $patient->id . '-' . now()->format('YmdHis') . '-' . Str::random(6) . '.' . $extension;
 
+        // Existing medical-document readers use the local/default disk.
+        // Do not write a clinical document to a newly configured public/default disk.
+        abort_unless(Storage::getDefaultDriver() === 'local', 503, 'Хранилище медицинских документов требует настройки.');
         $relativePath = $file->storeAs(
             'private/documents/' . $patient->id,
-            $fileName
+            $fileName,
+            'local'
         );
 
         abort_unless(is_string($relativePath) && $relativePath !== '', 500, 'Не удалось сохранить файл.');
@@ -49,7 +55,7 @@ class DocumentController extends Controller
             $document->medical_file = $request->boolean('medical_file');
             $document->save();
         } catch (\Throwable $error) {
-            Storage::delete($relativePath);
+            Storage::disk('local')->delete($relativePath);
             throw $error;
         }
 
@@ -65,7 +71,15 @@ class DocumentController extends Controller
             return;
         }
 
-        return Storage::download($document->storage_path);
+        $path = PrivateMedicalDocumentPath::existing((string) $document->storage_path);
+
+        return Storage::disk('local')->download($path, null, [
+            'Content-Type' => 'application/octet-stream',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
+            'Referrer-Policy' => 'no-referrer',
+            'X-Robots-Tag' => 'noindex, nofollow',
+        ]);
     }
 
     public function delete(Patient $patient, MedicineDocument $document)

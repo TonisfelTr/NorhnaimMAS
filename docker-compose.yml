@@ -104,11 +104,10 @@ services:
         shm_size: "${POSTGRES_SHM_SIZE:-256mb}"
         ports:
             - "127.0.0.1:${FORWARD_DB_PORT:-5432}:5432"
+        env_file:
+            - "${NH_PG_BOOTSTRAP_ENV:?Configure private PostgreSQL bootstrap file}"
         environment:
-            PGPASSWORD: "${DB_PASSWORD:-secret}"
             POSTGRES_DB: "${DB_DATABASE:-laravel}"
-            POSTGRES_USER: "${DB_USERNAME:-sail}"
-            POSTGRES_PASSWORD: "${DB_PASSWORD:-secret}"
         volumes:
             - "sail-pgsql:/var/lib/postgresql/data"
             - "./vendor/laravel/sail/database/pgsql/create-testing-database.sql:/docker-entrypoint-initdb.d/10-create-testing-database.sql:ro"
@@ -128,6 +127,8 @@ services:
         restart: unless-stopped
         ports:
             - "127.0.0.1:${FORWARD_REDIS_PORT:-6379}:6379"
+        environment:
+            REDISCLI_AUTH: "${REDIS_PASSWORD:?Configure REDIS_PASSWORD}"
         command:
             - redis-server
             - --appendonly
@@ -138,15 +139,17 @@ services:
             - "${REDIS_MAXMEMORY:-512mb}"
             - --maxmemory-policy
             - "${REDIS_MAXMEMORY_POLICY:-allkeys-lru}"
+            - --aclfile
+            - /run/norhnaim/redis-users.acl
         volumes:
             - "sail-redis:/data"
+            - "${REDIS_ACL_FILE:?Configure REDIS_ACL_FILE}:/run/norhnaim/redis-users.acl:ro"
         networks:
             - sail
         healthcheck:
             test:
-                - CMD
-                - redis-cli
-                - ping
+                - CMD-SHELL
+                - 'redis-cli --raw ping | grep -Fxq PONG'
             interval: 10s
             timeout: 5s
             retries: 10
@@ -161,10 +164,10 @@ services:
             - "127.0.0.1:${FORWARD_RABBITMQ_PORT:-5672}:5672"
             - "127.0.0.1:${FORWARD_RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
 
+        env_file:
+            - "${NH_MQ_BOOTSTRAP_ENV:?Configure private RabbitMQ bootstrap file}"
         environment:
             RABBITMQ_NODENAME: "rabbit@rabbitmq"
-            RABBITMQ_DEFAULT_USER: "${RABBITMQ_USER:-laravel}"
-            RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:-laravel}"
             RABBITMQ_DEFAULT_VHOST: "${RABBITMQ_VHOST:-/}"
 
         volumes:

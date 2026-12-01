@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Doctors;
 
 use App\Http\Controllers\Controller;
 use App\Models\RegistryRecord;
+use App\Support\TelemedicineRequestBody;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +17,10 @@ class TelemedicineJournalGateController extends Controller
     public function check(Request $request): JsonResponse
     {
         $secret = (string) config('medical_visit_audit.secret', '');
+        $body = $request->getContent();
+        if (($status = TelemedicineRequestBody::rejectionStatus($body, $request->isJson())) !== null) {
+            return response()->json(['allowed' => false], $status)->header('Cache-Control', 'no-store');
+        }
         $stamp = (string) $request->header('X-Telemedicine-Timestamp', '');
         $signature = (string) $request->header('X-Telemedicine-Signature', '');
         if (str_starts_with($signature, 'sha256=')) $signature = substr($signature, 7);
@@ -23,11 +28,13 @@ class TelemedicineJournalGateController extends Controller
             || !preg_match('/^[a-f0-9]{64}$/D', $signature)) {
             return response()->json(['allowed' => false], 401)->header('Cache-Control', 'no-store');
         }
-        $expected = hash_hmac('sha256', 'telemedicine-journal-v1' . "\n" . $stamp . '.' . $request->getContent(), $secret);
+        $expected = hash_hmac('sha256', 'telemedicine-journal-v1' . "\n" . $stamp . '.' . $body, $secret);
         if (!hash_equals($expected, $signature)) {
             return response()->json(['allowed' => false], 401)->header('Cache-Control', 'no-store');
         }
-        $validator = Validator::make($request->json()->all(), [
+        $payload = TelemedicineRequestBody::decode($body);
+        if ($payload === null) return response()->json(['allowed' => false], 400)->header('Cache-Control', 'no-store');
+        $validator = Validator::make($payload, [
             'audience' => ['required', 'in:telemedicine-journal-v1'],
             // clinic-telemedicine-timezones:provider-gate-claims:v1:begin
             'registry_record_id' => ['required', 'integer', 'min:1'],

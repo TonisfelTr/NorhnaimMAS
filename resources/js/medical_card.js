@@ -4007,10 +4007,11 @@ function initPrescriptionDrugSelect2() {
     }
 
     function htmlOrTextToPlainDocument(value) {
-        const container = document.createElement('div');
-        container.innerHTML = String(value || '');
+        // Parse in an inert template: never create active detached elements from stored HTML.
+        const template = document.createElement('template');
+        template.innerHTML = String(value || '');
 
-        const text = (container.textContent || String(value || ''))
+        const text = (template.content.textContent || String(value || ''))
             .replace(/\r\n/g, '\n')
             .replace(/\n{3,}/g, '\n\n')
             .trim();
@@ -6577,6 +6578,18 @@ function getInstrumentalMediaIcon(mimeType) {
     return 'bi-file-earmark-medical';
 }
 
+function safeInstrumentalMediaUrl(value) {
+    if (typeof value !== 'string' || /[\x00-\x20\x7f\\]/.test(value)) return '#';
+    try {
+        const url = new URL(value, window.location.href);
+        if (url.origin !== window.location.origin || !['http:', 'https:'].includes(url.protocol)
+            || url.username || url.password) return '#';
+        return url.href;
+    } catch {
+        return '#';
+    }
+}
+
 function renderInstrumentalMediaList(
     container,
     files,
@@ -6629,9 +6642,9 @@ function renderInstrumentalMediaList(
 
         return `
             <a class="instrumental-view-file"
-               href="${escapeHtml(file.view_url || '#')}"
+               href="${escapeHtml(safeInstrumentalMediaUrl(file.view_url))}"
                target="_blank"
-               rel="noopener">
+               rel="noopener noreferrer">
 
                 <span class="instrumental-view-file__icon">
                     <i class="bi ${icon}"></i>

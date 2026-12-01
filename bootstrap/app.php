@@ -12,6 +12,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->prepend(\App\Http\Middleware\ApplicationSecurityHeaders::class);
         $middleware->redirectGuestsTo(fn () => '/');
         $middleware->web(append: [
             \App\Http\Middleware\HospitalImpersonationGuard::class,
@@ -39,6 +40,9 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
+        $exceptions->respond(function (\Symfony\Component\HttpFoundation\Response $response) {
+            return \App\Http\Middleware\ApplicationSecurityHeaders::protect(request(), $response);
+        });
         // Sensitive representative forms must never fall back to Ignition or flash validation input.
         $exceptions->render(function (\Throwable $error, \Illuminate\Http\Request $request) {
             return \App\Http\Middleware\ProtectRegisteredStaffWorkspace::renderException($error,$request)

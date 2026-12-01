@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Doctors;
 
 use App\Http\Controllers\Controller;
 use App\Models\RegistryRecord;
+use App\Support\TelemedicineRequestBody;
 use App\Services\MedicalVisitAuditService;
 use App\Services\PrivateTelemedicineSessions;
 use Illuminate\Database\QueryException;
@@ -36,6 +37,11 @@ class TelemedicineEventIngestController extends Controller
             return response()->json(['error' => 'Audit ingestion is not configured'], 503);
         }
 
+        $body = $request->getContent();
+        if (($status = TelemedicineRequestBody::rejectionStatus($body, $request->isJson())) !== null) {
+            return response()->json(['error' => 'Invalid event body'], $status)->header('Cache-Control', 'no-store');
+        }
+
         $timestamp = (string) $request->header('X-Telemedicine-Timestamp', '');
         $signature = strtolower((string) $request->header('X-Telemedicine-Signature', ''));
         $signature = str_starts_with($signature, 'sha256=') ? substr($signature, 7) : $signature;
@@ -46,12 +52,15 @@ class TelemedicineEventIngestController extends Controller
             return response()->json(['error' => 'Invalid event signature'], 401);
         }
 
-        $expected = hash_hmac('sha256', $timestamp . '.' . $request->getContent(), $secret);
+        $expected = hash_hmac('sha256', $timestamp . '.' . $body, $secret);
         if (!hash_equals($expected, $signature)) {
             return response()->json(['error' => 'Invalid event signature'], 401);
         }
 
-        $payload = $request->json()->all();
+        $payload = TelemedicineRequestBody::decode($body);
+        if ($payload === null) {
+            return response()->json(['error' => 'Invalid event JSON'], 400)->header('Cache-Control', 'no-store');
+        }
         // A signed heartbeat proves that the signaling container can reach
         // Laravel. Do not confuse a configured secret with a working bridge.
         if (is_array($payload) && ($payload['event'] ?? null) === 'bridge_heartbeat') {

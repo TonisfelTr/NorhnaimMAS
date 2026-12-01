@@ -28,7 +28,7 @@ class DocumentUploadRequest extends FormRequest
             'patient_id' => 'required|exists:patients,id',
             'doctor_id' => 'required|exists:doctors,id',
             'description' => 'string|nullable',
-            'document_upload' => 'required|file|mimes:doc,docx,pdf,txt',
+            'document_upload' => 'required|file|mimes:doc,docx,pdf,txt|max:51200',
             'medical_file' => 'string'
         ];
     }

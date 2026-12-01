@@ -233,7 +233,6 @@ PROMPT;
             Log::warning('Medical extract LLM request failed', [
                 'provider' => $provider,
                 'exception' => get_class($e),
-                'message' => $e->getMessage(),
             ]);
             return null;
         }

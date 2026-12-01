@@ -660,8 +660,7 @@ PROMPT;
                     'total_duration_ms' => $this->durationMsV26(
                         data_get($responseData, 'total_duration')
                     ),
-                    'response_preview' => $this->debugPreviewV23($rawContent),
-                    'thinking_preview' => $this->debugPreviewV23($rawThinking),
+                    // Never log model text or reasoning: either can contain medical data.
                 ]
             );
         }
@@ -713,11 +712,6 @@ PROMPT;
                     'retry' => $retry,
                     'model' => $this->modelName(),
                     'response_length' => mb_strlen($finalContent),
-                    'response' => mb_substr(
-                        $finalContent,
-                        0,
-                        (int) config('medgemma.debug_log_clean_max_chars', 3000)
-                    ),
                 ]
             );
         }

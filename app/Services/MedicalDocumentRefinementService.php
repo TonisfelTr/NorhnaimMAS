@@ -100,7 +100,6 @@ PROMPT;
         } catch (\Throwable $e) {
             Log::warning('Psychiatrist complaints extraction failed', [
                 'exception' => get_class($e),
-                'message' => $e->getMessage(),
             ]);
 
             return '';

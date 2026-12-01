@@ -16,6 +16,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 import uuid
 
 EVENTS = frozenset({
@@ -25,6 +26,35 @@ EVENTS = frozenset({
 })
 ROLES = frozenset({'doctor', 'patient', 'system'})
 REASON_CODES = frozenset({'left', 'hangup', 'network_error', 'timeout', 'denied', 'unknown'})
+
+TRUSTED_AUDIT_URL = 'http://laravel.test/internal/telemedicine/audit/events'
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _audit_opener():
+    # The internal connection must not use environment-controlled HTTP proxies.
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _allowed_audit_url(url: str, *, allow_loopback_for_tests: bool = False) -> bool:
+    if url == TRUSTED_AUDIT_URL:
+        return True
+    if not allow_loopback_for_tests:
+        return False
+    # Only explicit test code may opt into its ephemeral loopback capture server.
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        return (parsed.scheme == 'http' and parsed.hostname == '127.0.0.1'
+                and parsed.port is not None and 1 <= parsed.port <= 65535
+                and parsed.netloc == f'127.0.0.1:{parsed.port}'
+                and parsed.path == '/audit' and not parsed.query and not parsed.fragment
+                and url == f'http://127.0.0.1:{parsed.port}/audit')
+    except (ValueError, TypeError):
+        return False
 
 
 def signed_request(secret: str, payload: dict) -> tuple[bytes, dict[str, str]]:
@@ -43,10 +73,13 @@ def signed_request(secret: str, payload: dict) -> tuple[bytes, dict[str, str]]:
 
 class AuditEmitter:
     def __init__(self, url: str | None = None, secret: str | None = None,
-                 *, heartbeat_seconds: float = 30):
+                 *, heartbeat_seconds: float = 30, allow_loopback_for_tests: bool = False):
         self.url = url if url is not None else os.environ.get('TELEMEDICINE_AUDIT_URL', '')
         self.secret = secret if secret is not None else os.environ.get('TELEMEDICINE_AUDIT_SECRET', '')
-        self.enabled = bool(self.url.startswith(('http://', 'https://')) and len(self.secret) >= 32)
+        valid_url = _allowed_audit_url(self.url, allow_loopback_for_tests=bool(allow_loopback_for_tests and url is not None))
+        self.enabled = bool(valid_url and len(self.secret) >= 32)
+        if self.url and not valid_url:
+            print('[telemedicine-audit] disabled: untrusted audit endpoint', flush=True)
         self._queue: queue.Queue[dict] = queue.Queue(maxsize=4096)
         self._heartbeat_seconds = max(5, float(heartbeat_seconds))
         self._worker: threading.Thread | None = None
@@ -94,7 +127,7 @@ class AuditEmitter:
         raw, headers = signed_request(self.secret, payload)
         request = urllib.request.Request(self.url, raw, headers=headers, method='POST')
         try:
-            with urllib.request.urlopen(request, timeout=3) as result:
+            with _audit_opener().open(request, timeout=3) as result:
                 return result.status in (200, 201, 202)
         except urllib.error.HTTPError as ex:
             # Non-transient errors must not retry forever. Do not log bodies.

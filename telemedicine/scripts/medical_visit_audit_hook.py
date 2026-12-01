@@ -30,6 +30,18 @@ ALLOWED_EVENTS = (
     "invitation_created", "invitation_activated", "invitation_expired",
 )
 
+TRUSTED_AUDIT_URL = 'http://laravel.test/internal/telemedicine/audit/events'
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _audit_opener():
+    # The internal connection must not use environment-controlled HTTP proxies.
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
 
 def emit_event(
     registry_record_id: int,
@@ -54,8 +66,8 @@ def emit_event(
         raise ValueError(f"Unexpected role: {role!r}")
     url = url or os.environ.get("TELEMEDICINE_AUDIT_URL", "")
     secret = secret or os.environ.get("TELEMEDICINE_AUDIT_SECRET", "")
-    if not url or len(secret) < 32:
-        raise RuntimeError("Set TELEMEDICINE_AUDIT_URL and a 32+ character TELEMEDICINE_AUDIT_SECRET")
+    if url != TRUSTED_AUDIT_URL or len(secret) < 32:
+        raise RuntimeError("Configure the trusted internal audit URL and a 32+ character audit secret")
     payload = {
         "event_id": event_id or str(uuid.uuid4()),
         "registry_record_id": int(registry_record_id),
@@ -79,13 +91,15 @@ def emit_event(
         "X-Telemedicine-Signature": f"sha256={signature}",
     }, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
+        with _audit_opener().open(request, timeout=timeout) as response:
+            body = response.read(65537)
+            if len(body) > 65536:
+                raise RuntimeError("Audit API response is too large")
+            return json.loads(body.decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        body = exc.read(300).decode("utf-8", "replace")
-        raise RuntimeError(f"Audit API returned HTTP {exc.code}: {body}") from exc
+        raise RuntimeError(f"Audit API returned HTTP {exc.code}") from None
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"Audit API not reachable: {exc.reason}") from exc
+        raise RuntimeError("Audit API not reachable") from None
 
 
 def main() -> int:

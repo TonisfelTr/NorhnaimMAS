@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Doctors;
 use App\Http\Controllers\Controller;
 use App\Models\MedicineDocument;
 use App\Models\Patient;
+use App\Support\PrivateMedicalDocumentPath;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -20,30 +21,17 @@ final class DocumentPreviewController extends Controller
         // Never allow a document from another patient to be served via this URL.
         abort_unless((int) $patient->getKey() === (int) $document->patient_id, 404);
 
-        $path = trim((string) $document->storage_path);
-        abort_unless($path !== '' && Storage::exists($path), 404);
-
-        // Check both file extension and detected MIME type before inline serving.
-        // DOC/DOCX and other unknown formats are always downloaded.
-        $extension = strtolower((string) pathinfo($path, PATHINFO_EXTENSION));
-        $allowed = [
-            'pdf' => 'application/pdf',
-            'jpg' => 'image/jpeg',
-            'jpeg' => 'image/jpeg',
-            'png' => 'image/png',
-            'webp' => 'image/webp',
-            'gif' => 'image/gif',
-        ];
-
-        $mime = (string) (Storage::mimeType($path) ?: '');
-        if (!isset($allowed[$extension]) || $mime !== $allowed[$extension]) {
+        $path = PrivateMedicalDocumentPath::existing((string) $document->storage_path);
+        $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $mime = PrivateMedicalDocumentPath::inlineMime($path);
+        if ($mime === null) {
             return redirect()->route('doctors.patients.documents.download', [
                 $patient->getKey(),
                 $document->getKey(),
             ]);
         }
 
-        return Storage::response(
+        return Storage::disk('local')->response(
             $path,
             'document-' . $document->getKey() . '.' . $extension,
             [

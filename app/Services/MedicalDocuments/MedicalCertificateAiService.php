@@ -159,7 +159,6 @@ PROMPT;
             Log::warning('Medical certificate LLM request failed', [
                 'provider' => $provider,
                 'exception' => get_class($e),
-                'message' => $e->getMessage(),
             ]);
 
             return null;
