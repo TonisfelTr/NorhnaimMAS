@@ -280,21 +280,42 @@
 
         @endif
 
-        @if($generalSettingsClinicId = $generalSettingsClinicId ?? request()->attributes->get('clinic_settings_id') ?? app(\App\Services\ClinicSettingsEntry::class)->clinicId(auth()->user()))
+        @php
+            $sidebarPricelistClinicId = session(\App\Http\Controllers\Doctors\HospitalImpersonationController::SESSION_KEY)
+                ? null
+                : app(\App\Services\DoctorPricelistAccess::class)->sidebarClinicId(auth()->user());
+            $generalSettingsClinicId = $generalSettingsClinicId ?? request()->attributes->get('clinic_settings_id')
+                ?? app(\App\Services\ClinicSettingsEntry::class)->clinicId(auth()->user());
+        @endphp
+        @if($generalSettingsClinicId || $sidebarPricelistClinicId)
         <div class="doctor-sidebar__group">
             <div class="doctor-sidebar__heading"><span>Управление</span></div>
             <nav aria-label="Управление и настройки">
                 <ul class="doctor-sidebar__nav">
+                    @if($sidebarPricelistClinicId)
+                    <li>
+                        <a href="{{ route('doctors.settings.pricelist', ['clinic_id' => $sidebarPricelistClinicId]) }}"
+                           class="doctor-sidebar__link {{ request()->routeIs('doctors.settings.pricelist*') ? 'is-active' : '' }}"
+                           title="Прайс-лист" aria-label="Прайс-лист"
+                           @if(request()->routeIs('doctors.settings.pricelist*')) aria-current="page" @endif>
+                            <span class="doctor-sidebar__link-icon"><i class="bi bi-tags" aria-hidden="true"></i></span>
+                            <span class="doctor-sidebar__link-text">Прайс-лист</span>
+                            <span class="doctor-sidebar__link-active-dot" aria-hidden="true"></span>
+                        </a>
+                    </li>
+                    @endif
+                    @if($generalSettingsClinicId)
                     <li>
                         <a href="{{ route('doctors.settings.index', ['clinic_id' => $generalSettingsClinicId]) }}"
-                           class="doctor-sidebar__link {{ request()->routeIs('doctors.settings.*') ? 'is-active' : '' }}"
+                           class="doctor-sidebar__link {{ request()->routeIs('doctors.settings.*') && !request()->routeIs('doctors.settings.pricelist*') ? 'is-active' : '' }}"
                            title="Настройки" aria-label="Настройки"
-                           @if(request()->routeIs('doctors.settings.*')) aria-current="page" @endif>
+                           @if(request()->routeIs('doctors.settings.*') && !request()->routeIs('doctors.settings.pricelist*')) aria-current="page" @endif>
                             <span class="doctor-sidebar__link-icon"><i class="bi bi-sliders2-vertical" aria-hidden="true"></i></span>
                             <span class="doctor-sidebar__link-text">Настройки</span>
                             <span class="doctor-sidebar__link-active-dot" aria-hidden="true"></span>
                         </a>
                     </li>
+                    @endif
                 </ul>
             </nav>
         </div>

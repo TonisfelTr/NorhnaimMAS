@@ -142,6 +142,9 @@ class ClinicController extends Controller
             $media->hasGeneratedConversion('webp') ? $media->getUrl('webp') : $media->getUrl()
         )->values();
         $services = $this->publicServices($clinic);
+        $clinicPricelist = $clinic->pricelist_mode === Clinic::PRICELIST_MODE_COMMON
+            ? $clinic->pricelists()->orderBy('group')->orderBy('name')->orderBy('id')->get()
+            : collect();
         $phones = $this->publicPhones($clinic);
         $address = DirectoryWorkplaceMap::qualifiedAddress((string) $clinic->address, (string) $clinic->city);
         $mapEmbedUrl = app(DirectoryWorkplaceMap::class)->url($address, $clinic->getRawOriginal('latitude'), $clinic->getRawOriginal('longitude'));
@@ -176,7 +179,7 @@ class ClinicController extends Controller
 
         return view('main.forms.clinic', compact(
             'clinic', 'photos', 'services', 'phones', 'address', 'mapEmbedUrl',
-            'description', 'rating', 'ratingSummary', 'reviews', 'staffDoctors', 'canReview', 'hasReviewed'
+            'description', 'rating', 'ratingSummary', 'reviews', 'staffDoctors', 'canReview', 'hasReviewed', 'clinicPricelist'
         ));
     }
 

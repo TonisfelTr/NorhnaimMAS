@@ -39,36 +39,71 @@ final class PublicDoctorDirectoryProfile
         });
     }
 
-    /** Populate price ranges for one page in bulk, using the same workplaces as the individual profile. */
+    /** Populate effective price ranges in batches, respecting each workplace's pricing mode. */
     public function fillDirectoryPrices(ModelCollection $doctors): void
     {
         if ($doctors->isEmpty()) {
             return;
         }
+
         $this->loadWorkplaces($doctors);
-        $perDoctor = [];
+        $contexts = [];
+        $doctorIds = [];
+        $commonClinicIds = [];
+        $individualClinicIds = [];
+        $privateDoctorIds = [];
+
         foreach ($doctors as $doctor) {
             [$workplaces, $isPrivate] = $this->workplaces($doctor);
-            $ids = $workplaces->pluck('id')->all();
-            if ($isPrivate) {
-                $ids[] = 0;
-            }
-            $perDoctor[$doctor->getKey()] = $ids;
-        }
-        $ranges = DB::table('doctor_pricelists')->whereIn('doctor_id', array_keys($perDoctor))
-            ->where(function ($prices) use ($perDoctor): void {
-                $prices->whereNull('clinic_id');
-                foreach ($perDoctor as $doctorId => $clinicIds) {
-                    if ($clinicIds !== []) {
-                        $prices->orWhere(fn ($site) => $site->where('doctor_id', $doctorId)->whereIn('clinic_id', $clinicIds));
-                    }
+            $context = ['common' => [], 'individual' => [], 'private' => $isPrivate];
+            foreach ($workplaces as $workplace) {
+                if ($workplace->pricelist_mode === Clinic::PRICELIST_MODE_COMMON) {
+                    $context['common'][] = (int) $workplace->getKey();
+                    $commonClinicIds[] = (int) $workplace->getKey();
+                } else {
+                    $context['individual'][] = (int) $workplace->getKey();
+                    $individualClinicIds[] = (int) $workplace->getKey();
                 }
-            })
-            ->groupBy('doctor_id')->get(['doctor_id', DB::raw('min(price) as low'), DB::raw('max(price) as high')])->keyBy('doctor_id');
+            }
+            $id = (int) $doctor->getKey();
+            $contexts[$id] = $context;
+            $doctorIds[] = $id;
+            if ($isPrivate) {
+                $privateDoctorIds[] = $id;
+            }
+        }
+
+        $commonRows = $commonClinicIds === [] ? collect() : DB::table('clinic_pricelists')
+            ->whereIn('clinic_id', array_values(array_unique($commonClinicIds)))
+            ->get(['clinic_id', 'price'])->groupBy('clinic_id');
+        $individualRows = $individualClinicIds === [] ? collect() : DB::table('doctor_pricelists')
+            ->whereIn('doctor_id', $doctorIds)
+            ->whereIn('clinic_id', array_values(array_unique($individualClinicIds)))
+            ->get(['doctor_id', 'clinic_id', 'price'])->groupBy('doctor_id');
+        $legacyRows = DB::table('doctor_pricelists')->whereIn('doctor_id', $doctorIds)
+            ->whereNull('clinic_id')->get(['doctor_id', 'price'])->groupBy('doctor_id');
+        $privateRows = $privateDoctorIds === [] ? collect() : $legacyRows->only($privateDoctorIds);
+
         foreach ($doctors as $doctor) {
-            $range = $ranges->get($doctor->getKey());
-            $doctor->directory_low_price = $range?->low;
-            $doctor->directory_high_price = $range?->high;
+            $id = (int) $doctor->getKey();
+            $context = $contexts[$id] ?? ['common' => [], 'individual' => [], 'private' => false];
+            $values = collect();
+            foreach ($context['common'] as $clinicId) {
+                $values = $values->merge($commonRows->get($clinicId, collect())->pluck('price'));
+            }
+            $doctorRows = $individualRows->get($id, collect());
+            if ($context['individual'] !== []) {
+                $values = $values->merge($doctorRows->whereIn('clinic_id', $context['individual'])->pluck('price'));
+            }
+            if ($context['private']) {
+                $values = $values->merge($privateRows->get($id, collect())->pluck('price'));
+            } elseif ($values->isEmpty() && $context['individual'] !== []) {
+                // Keep legacy global doctor prices as a fallback for old individual-mode profiles.
+                $values = $values->merge($legacyRows->get($id, collect())->pluck('price'));
+            }
+            $values = $values->map(static fn ($value): float => (float) $value);
+            $doctor->directory_low_price = $values->isNotEmpty() ? $values->min() : null;
+            $doctor->directory_high_price = $values->isNotEmpty() ? $values->max() : null;
         }
     }
 
@@ -113,7 +148,7 @@ final class PublicDoctorDirectoryProfile
 
     private function loadWorkplaces(ModelCollection $doctors): void
     {
-        $site = static fn ($q) => $q->select(['id', 'name', 'city', 'address', 'timezone'])->whereNull('deleted_at');
+        $site = static fn ($q) => $q->select(['id', 'name', 'city', 'address', 'timezone', 'pricelist_mode'])->whereNull('deleted_at');
         $doctors->load([
             'clinic' => $site,
             'clinicLinks' => static fn ($q) => $q->select(['id','doctor_id','clinic_id','status','is_primary','started_at','ended_at'])
@@ -342,18 +377,54 @@ final class PublicDoctorDirectoryProfile
 
     private function prices(Doctor $doctor, Collection $workplaces, bool $isPrivate): Collection
     {
-        $names = $workplaces->pluck('name', 'id');
+        $result = collect();
+
         if ($isPrivate) {
-            $names->put(0, 'Частная практика');
+            $privateRows = $doctor->pricelists()
+                ->whereNull('clinic_id')
+                ->orderBy('group')->orderBy('name')->orderBy('id')
+                ->get(['group', 'name', 'price', 'discount_price']);
+            $result = $result->concat($this->mapPriceRows($privateRows, 'Частная практика'));
         }
-        return $doctor->pricelists()->where(function ($price) use ($names): void {
-            $price->whereNull('clinic_id')->orWhereIn('clinic_id', $names->keys());
-        })->orderBy('clinic_id')->orderBy('group')->orderBy('name')->orderBy('id')
-            ->get(['clinic_id', 'group', 'name', 'price', 'discount_price'])
-            ->map(static fn ($item) => [
-                'workplace' => $item->clinic_id === null ? null : $names->get($item->clinic_id),
-                'group' => $item->group, 'name' => $item->name, 'price' => (int) $item->price,
-                'discount_price' => (int) $item->discount_price,
-            ]);
+
+        $hasIndividualWorkplace = false;
+        foreach ($workplaces as $workplace) {
+            if ($workplace->pricelist_mode === Clinic::PRICELIST_MODE_COMMON) {
+                $rows = $workplace->pricelists()
+                    ->orderBy('group')->orderBy('name')->orderBy('id')
+                    ->get(['group', 'name', 'price', 'discount_price']);
+            } else {
+                $hasIndividualWorkplace = true;
+                $rows = $doctor->pricelists()
+                    ->where('clinic_id', $workplace->getKey())
+                    ->orderBy('group')->orderBy('name')->orderBy('id')
+                    ->get(['group', 'name', 'price', 'discount_price']);
+            }
+
+            $result = $result->concat($this->mapPriceRows($rows, (string) $workplace->name));
+        }
+
+        // Preserve old global doctor prices as a fallback only for legacy individual-mode profiles.
+        // A clinic in common mode controls its own active prices and must not expose stale doctor prices.
+        if (!$isPrivate && $result->isEmpty() && $hasIndividualWorkplace) {
+            $legacyRows = $doctor->pricelists()
+                ->whereNull('clinic_id')
+                ->orderBy('group')->orderBy('name')->orderBy('id')
+                ->get(['group', 'name', 'price', 'discount_price']);
+            $result = $result->concat($this->mapPriceRows($legacyRows, null));
+        }
+
+        return $result->values();
+    }
+
+    private function mapPriceRows(Collection $rows, ?string $workplace): Collection
+    {
+        return $rows->map(static fn ($item): array => [
+            'workplace' => $workplace,
+            'group' => $item->group,
+            'name' => $item->name,
+            'price' => (int) $item->price,
+            'discount_price' => (int) $item->discount_price,
+        ]);
     }
 }

@@ -670,6 +670,16 @@
                         </li>
                     @endunless
                     @endif
+
+                    @if($showPricelistNavigation ?? false)
+                        <li class="nav-item">
+                            <a class="settings-navbar__link {{ request()->routeIs('doctors.settings.pricelist*') ? 'active' : '' }}"
+                               href="{{ route('doctors.settings.pricelist', $pricelistNavigationParameters ?? []) }}">
+                                <i class="bi bi-tags"></i>
+                                Прайс-лист
+                            </a>
+                        </li>
+                    @endif
                 </ul>
 
                 @if(request()->routeIs('doctors.settings.clinic-affiliations.*'))

@@ -43,6 +43,7 @@ class SettingsController extends SettingsBaseController
         $canManageEmployees = ClinicSettingsEntry::canManageEmployees($doctor, $clinic);
         $showDoctorWorkspaceLinks = !$request->attributes->get('registration_settings_only', false)
             && $request->user()->hasAnyRole(['doctors', 'admins']);
+        $showPricelistNavigation = !$request->attributes->get('registration_settings_only', false);
         $isPrivatePractice = false;
 
         // clinic-telemedicine-timezones:timezone-index:v1:begin
@@ -453,6 +454,7 @@ class SettingsController extends SettingsBaseController
                 'isPrivatePractice',
                 'canManageEmployees',
                 'showDoctorWorkspaceLinks',
+                'showPricelistNavigation',
                 'doctors',
                 'clinicDoctors',
                 'clinicNurses',

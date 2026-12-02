@@ -54,6 +54,8 @@ final class RegisteredDoctorActivationTest extends TestCase
     public function test_activation_creates_profile_and_limits_access_to_active_clinic(): void
     {
         [$clinic,$admin] = $this->clinic('Клиника А');
+        // This test covers the clinic opt-in scenario: doctors may manage personal price lists.
+        $clinic->update(['pricelist_mode' => Clinic::PRICELIST_MODE_INDIVIDUAL]);
         [$foreignClinic,$foreignAdmin] = $this->clinic('Клиника Б');
         [$user,$application] = $this->application($clinic);
         $platform = $this->platform();
@@ -72,6 +74,25 @@ final class RegisteredDoctorActivationTest extends TestCase
         $this->assertDatabaseHas('doctor_credentials',['doctor_id'=>$doctor->id,'verification_source'=>'manual','verification_status'=>'verified']);
         $this->decision($admin,$application)->assertStatus(409);
         $this->actingAs($user->fresh())->get(route('registration.doctor.index'))->assertOk();
+        $this->get(route('doctors.settings.pricelist', ['clinic_id' => $clinic->id]))
+            ->assertOk()
+            ->assertSee('Индивидуальный прайс врача');
+        $this->post(route('doctors.settings.pricelist.save'), [
+            'clinic_id' => $clinic->id,
+            'items' => [[
+                'group' => 'Консультации',
+                'name' => 'Консультация зарегистрированного врача',
+                'price' => 2900,
+                'discount_price' => 0,
+            ]],
+        ])->assertRedirect();
+        $this->assertDatabaseHas('doctor_pricelists', [
+            'clinic_id' => $clinic->id,
+            'doctor_id' => $doctor->id,
+            'name' => 'Консультация зарегистрированного врача',
+            'price' => 2900,
+        ]);
+        $this->get(route('doctors.settings.index', ['clinic_id' => $clinic->id]))->assertForbidden();
         $this->getJson(route('registration.doctor.index',['clinic_id'=>$foreignClinic->id]))->assertForbidden();
         $this->getJson('/api/doctors/search-patients')->assertForbidden();
         $this->getJson('/api/patients')->assertForbidden();

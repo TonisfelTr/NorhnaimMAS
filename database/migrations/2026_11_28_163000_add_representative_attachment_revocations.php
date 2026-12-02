@@ -36,7 +36,7 @@ return new class extends Migration {
         DB::statement("CREATE INDEX prlr_attachment_pending_idx ON patient_representative_link_requests (patient_id,clinic_id) WHERE status = 'pending' AND invalidated_at IS NULL AND patient_id IS NOT NULL");
         DB::statement("CREATE INDEX pra_attachment_active_idx ON patient_representative_accounts (patient_id,clinic_id) WHERE status = 'active'");
         DB::unprepared(<<<'SQL'
-CREATE FUNCTION nh_rep_attachment_invalidate(p_patient bigint, p_clinic bigint, p_reason text)
+CREATE OR REPLACE FUNCTION nh_rep_attachment_invalidate(p_patient bigint, p_clinic bigint, p_reason text)
 RETURNS void LANGUAGE plpgsql AS $fn$
 DECLARE
     event_id bigint;
@@ -63,7 +63,7 @@ BEGIN
 END;
 $fn$;
 
-CREATE FUNCTION nh_rep_attachment_changed()
+CREATE OR REPLACE FUNCTION nh_rep_attachment_changed()
 RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
@@ -88,7 +88,7 @@ BEGIN
 END;
 $fn$;
 
-CREATE FUNCTION nh_rep_attachment_history_added()
+CREATE OR REPLACE FUNCTION nh_rep_attachment_history_added()
 RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
     -- Preserve the existing detach/reattachment generation even when the membership

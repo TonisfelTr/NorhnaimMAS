@@ -18,6 +18,9 @@ class Clinic extends Model implements HasMedia
     public const TYPE_OUTPATIENT = 'outpatient';
     public const TYPE_INPATIENT = 'inpatient';
 
+    public const PRICELIST_MODE_COMMON = 'common';
+    public const PRICELIST_MODE_INDIVIDUAL = 'individual';
+
     public const INPATIENT_MODE_DAY = 'day';
     public const INPATIENT_MODE_NIGHT = 'night';
     public const INPATIENT_MODE_ROUND_THE_CLOCK = 'round_the_clock';
@@ -160,6 +163,11 @@ class Clinic extends Model implements HasMedia
     public function services(): HasMany
     {
         return $this->hasMany(Service::class);
+    }
+
+    public function pricelists(): HasMany
+    {
+        return $this->hasMany(ClinicPricelist::class);
     }
 
     // Основное изображение клиники (оригинал)

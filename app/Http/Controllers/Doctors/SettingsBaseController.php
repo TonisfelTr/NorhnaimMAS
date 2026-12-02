@@ -35,6 +35,11 @@ abstract class SettingsBaseController extends Controller
             'settingsIsInpatient' => $isInpatient,
             'settingsContextLabel' => $contextLabel,
             'settingsContextIcon' => $contextIcon,
+            'showPricelistNavigation' => $isPrivatePractice
+                || auth()->user()?->hasAnyRole(['clinic_admin', 'admins']),
+            'pricelistNavigationParameters' => $clinic instanceof \App\Models\Clinic
+                ? ['clinic_id' => (int) $clinic->getKey()]
+                : ((int) ($doctor?->clinic_id ?? 0) > 0 ? ['clinic_id' => (int) $doctor->clinic_id] : []),
         ];
     }
 

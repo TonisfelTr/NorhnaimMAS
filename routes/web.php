@@ -53,6 +53,7 @@ use App\Http\Controllers\Doctors\ReceptionArrivalController;
 use App\Http\Controllers\Doctors\ReceptionController;
 use App\Http\Controllers\Doctors\ResearchController;
 use App\Http\Controllers\Doctors\SettingsController;
+use App\Http\Controllers\Doctors\DoctorPricelistController;
 use App\Http\Controllers\Doctors\TelemedicineAvailableSlotsController;
 use App\Http\Controllers\Doctors\TelemedicineEventIngestController;
 use App\Http\Controllers\Doctors\TelemedicineJournalController;
@@ -950,6 +951,15 @@ Route::middleware('auth')->prefix('doctors')->name('doctors.')->group(function (
                 ->name('index.update');
             Route::post('/employees/update', [SettingsController::class, 'updateEmployee'])
                 ->name('employees.update');
+
+            Route::get('/pricelist', [DoctorPricelistController::class, 'index'])
+                ->name('pricelist');
+            Route::post('/pricelist', [DoctorPricelistController::class, 'save'])
+                ->middleware('throttle:30,1')
+                ->name('pricelist.save');
+            Route::post('/pricelist/mode', [DoctorPricelistController::class, 'updateMode'])
+                ->middleware('throttle:10,1')
+                ->name('pricelist.mode');
 
             Route::prefix('/certificate-header')->name('certificate-header.')->group(function (): void {
                 Route::get('/', [ClinicCertificateHeaderController::class, 'index'])->name('index');

@@ -95,6 +95,13 @@ body.nh-clinic-detail .cd-jumps a:hover { text-decoration: underline; text-under
 .cd-theme-list { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; }
 .cd-theme-list li { display: inline-flex; align-items: baseline; padding: 6px 11px; margin: 0 7px 7px 0; border: 1px solid #cfdccc; border-radius: 7px; background: #edf3e8; color: #36593f; font-size: .87rem; overflow-wrap: anywhere; }
 .cd-theme-list i { margin-right: 6px; flex: none; }
+.cd-pricelist { margin-top:14px; border:1px solid var(--cd-line); border-radius:10px; overflow:hidden; background:var(--cd-paper); }
+.cd-pricelist-group { padding:10px 14px; background:#edf3e8; color:#36593f; font-size:.82rem; font-weight:700; }
+.cd-pricelist-row { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:12px 14px; border-top:1px solid var(--cd-line); }
+.cd-pricelist-row:first-child { border-top:0; }
+.cd-pricelist-name { min-width:0; color:var(--cd-ink); font-size:.91rem; overflow-wrap:anywhere; }
+.cd-pricelist-price { flex:none; text-align:right; color:var(--cd-ink); font-size:.91rem; font-weight:750; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.cd-pricelist-price del { margin-right:6px; color:var(--cd-muted); font-size:.78rem; font-weight:450; }
 .cd-contact {
     grid-area: side; min-width: 0; padding: 21px 23px; border: 1px solid var(--cd-line);
     border-radius: 13px; background: var(--cd-paper);
@@ -248,6 +255,7 @@ body.nh-clinic-detail .cd-staff a:hover, body.nh-clinic-detail .cd-staff a:focus
             @if($description)<a href="#about">О клинике</a>@endif
             <a href="#staff">Врачи</a>
             @if($services->isNotEmpty())<a href="#services">Услуги</a>@endif
+            @if($clinicPricelist->isNotEmpty())<a href="#pricelist">Прайс-лист</a>@endif
             @if($photos->count() > 1)<a href="#photos">Фотографии</a>@endif
             <a href="#reviews">Отзывы<span class="cd-count">{{ $reviews->total() }}</span></a>
             @if($address || $phones->isNotEmpty() || $mapEmbedUrl)<a href="#contacts">Контакты</a>@endif
@@ -324,6 +332,29 @@ body.nh-clinic-detail .cd-staff a:hover, body.nh-clinic-detail .cd-staff a:focus
                                 <li><i class="bi bi-check2" aria-hidden="true"></i>{{ $service }}</li>
                             @endforeach
                         </ul>
+                    </section>
+                @endif
+
+                @if($clinicPricelist->isNotEmpty())
+                    <section class="cd-section" id="pricelist" aria-labelledby="cd-pricelist-title">
+                        <h2 id="cd-pricelist-title">Прайс-лист клиники</h2>
+                        <div class="cd-pricelist">
+                            @foreach($clinicPricelist->groupBy('group') as $group => $items)
+                                @if($group)<div class="cd-pricelist-group">{{ $group }}</div>@endif
+                                @foreach($items as $item)
+                                    <div class="cd-pricelist-row">
+                                        <span class="cd-pricelist-name">{{ $item->name }}</span>
+                                        <strong class="cd-pricelist-price">
+                                            @if($item->discount_price > 0 && $item->discount_price < $item->price)
+                                                <del>{{ number_format($item->price, 0, ',', ' ') }} ₽</del>{{ number_format($item->discount_price, 0, ',', ' ') }} ₽
+                                            @elseif($item->price == 0) Бесплатно
+                                            @else {{ number_format($item->price, 0, ',', ' ') }} ₽
+                                            @endif
+                                        </strong>
+                                    </div>
+                                @endforeach
+                            @endforeach
+                        </div>
                     </section>
                 @endif
 

@@ -13,7 +13,10 @@ class ClinicFactory extends Factory
     {
         return [
             'name' => fake()->company(),
-            'phone' => fake()->phoneNumber(),
+            'phones' => [[
+                'phone' => fake()->phoneNumber(),
+                'label' => 'Основная регистратура',
+            ]],
             'address' => fake()->address(),
             'city' => fake()->city(),
             'description' => fake()->text(),

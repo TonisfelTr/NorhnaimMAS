@@ -8,6 +8,7 @@ use App\Models\Clinic;
 use App\Models\User;
 use App\Services\ClinicAccessService;
 use App\Services\ClinicSettingsEntry;
+use App\Services\DoctorPricelistAccess;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -59,6 +60,20 @@ class ClinicSettingsAccessMiddleware
 
     public function handle(Request $request, Closure $next): Response
     {
+        $routeAction = $request->route()?->getActionName();
+        $pricelistActions = [
+            \App\Http\Controllers\Doctors\DoctorPricelistController::class . '@index',
+            \App\Http\Controllers\Doctors\DoctorPricelistController::class . '@save',
+            \App\Http\Controllers\Doctors\DoctorPricelistController::class . '@updateMode',
+        ];
+        if (in_array($routeAction, $pricelistActions, true)
+            || $request->routeIs(...DoctorPricelistAccess::ROUTES)) {
+            // DoctorPricelistController calls DoctorPricelistAccess on every action.
+            // This exact-route pass-through is necessary for registered private
+            // doctors and does not grant access to any other doctor-panel route.
+            return $next($request);
+        }
+
         if ($request->routeIs(...ClinicSettingsEntry::ROUTES)) {
             $clinicId = app(ClinicSettingsEntry::class)->clinicId($request->user());
             abort_unless($clinicId !== null, 403);

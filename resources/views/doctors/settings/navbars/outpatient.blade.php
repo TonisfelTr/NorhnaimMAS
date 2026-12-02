@@ -84,6 +84,16 @@
                             Расписание врачей
                         </a>
                     </li>
+
+                    @if($showPricelistNavigation ?? false)
+                    <li class="nav-item">
+                        <a class="settings-navbar__link {{ request()->routeIs('doctors.settings.pricelist*') ? 'active' : '' }}"
+                           href="{{ route('doctors.settings.pricelist', request()->only(['clinic_id', 'doctor_id'])) }}">
+                            <i class="bi bi-tags"></i>
+                            Прайс-лист
+                        </a>
+                    </li>
+                    @endif
                 </ul>
 
                 @if(auth()->user()?->doctor)

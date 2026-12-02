@@ -993,4 +993,47 @@ final class RegisteredPrivateDoctorActivationTest extends TestCase
         config(['registration.additional_clinics_enabled'=>false]);
         $this->actingAs($registrar)->postJson($regUrl,$book+['appointment_datetime'=>$date.'T10:00'])->assertNotFound();
     }
+    public function test_approved_private_doctor_can_manage_own_pricelist(): void
+    {
+        [$user, $application] = $this->application();
+        $this->approve($this->platform(), $application)
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $doctor = $user->fresh()->doctor;
+        $this->assertNotNull($doctor);
+        $this->assertNull($doctor->clinic_id);
+
+        $privateContext = app(\App\Services\RegisteredPrivateDoctorAccess::class)->context($user);
+        $this->assertSame((int) $doctor->id, (int) $privateContext['doctor']->id);
+
+        $this->actingAs($user)
+            ->get(route('doctors.settings.pricelist'))
+            ->assertOk()
+            ->assertSee('Прайс-лист частной практики')
+            ->assertSee(route('doctors.settings.pricelist'), false);
+
+        // The global registration gate allows only the exact price-list routes;
+        // unrelated legacy clinic settings remain forbidden for private doctors.
+        $this->get(route('doctors.settings.index'))->assertForbidden();
+
+        $this->actingAs($user)
+            ->post(route('doctors.settings.pricelist.save'), [
+                'items' => [[
+                    'group' => 'Консультации',
+                    'name' => 'Первичная консультация',
+                    'price' => 3000,
+                    'discount_price' => 0,
+                ]],
+            ])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('doctor_pricelists', [
+            'doctor_id' => $doctor->id,
+            'clinic_id' => null,
+            'name' => 'Первичная консультация',
+            'price' => 3000,
+        ]);
+    }
+
 }
